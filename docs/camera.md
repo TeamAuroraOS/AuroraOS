@@ -112,18 +112,20 @@ screens' column-major layout (JFIF full-range YCbCr) in the buffer not being
 shown, switches `ready_buf`, adds one to `frame_seq` and sets
 `CAM_ST_LIVE`. The ARM9 copies that buffer straight into a framebuffer.
 
-| Setting in `CamShared` | Value at start |
-|------------------------|----------------|
-| `yc_mode` | 2: decide YUYV or UYVY from every frame (luma varies far more than chroma), so dark first frames cannot lock in the wrong order |
-| `flip_v` | 0: the sensor sends its top row first |
-| `flip_h` | 0: with read mode 0x0025 the back picture comes the right way round and the front one shows you as a mirror would |
-| `swap_uv` | 0: the sensor sends Cb before Cr |
+| Setting in `CamShared` | New 3DS | Older models |
+|------------------------|---------|--------------|
+| `yc_mode` | 2 | 2: decide YUYV or UYVY from every frame (luma varies far more than chroma), so dark first frames cannot lock in the wrong order |
+| `flip_v` | 0 | 1 |
+| `flip_h` | 0 | 1 for the back camera, 0 for the front |
+| `swap_uv` | 0 | 1 |
 
-PR 51 started with `flip_v` and `swap_uv` at 1, and `flip_h` at 1 for the
-back camera. On a New 3DS (2026-11-27) that drew the picture upside down and
-swapped Cb with Cr, so blue hair came out orange and skin came out blue, and
-the back camera's picture was backwards. Core 152 set `flip_v` and `swap_uv`
-to 0 (confirmed on the console); core 153 sets `flip_h` to 0 as well.
+The model comes from `CFG11_SOCINFO` bit 2 (set on a New 3DS). The older
+models' values are the ones PR 51 shipped, from a contributor with an Old
+3DS. On a New 3DS they drew the picture upside down with Cb and Cr swapped and
+the back camera backwards (2026-11-27), so cores 152 and 153 set all three to
+0. That applied to every model, and an Old 2DS then showed an inverted picture
+with wrong colours (report, 2026-12-02). Core 154 chooses by model; it has not
+been run on an older console yet.
 
 On a FIFO overrun the core restarts the receiver and counts it in
 `overruns`; after three in a row it raises `p1` by one (up to 7), which

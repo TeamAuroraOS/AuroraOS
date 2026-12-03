@@ -56,6 +56,7 @@
  * (0x0025) so the Front sensor's Bayer CFA phase matches the Back sensor's
  * working color pipeline; handle horizontal orientation in software via flip_h. */
 #define CAM_READ_MODE_COMMON  0x0025u
+#define CAM_SOCINFO_LGR2      (1u << 2) /* CFG11_SOCINFO: a New 3DS */
 #define CAM_AE_MAX_INDEX      12u
 #define CAM_P1_MAX            7u
 #define CAM_OVERRUN_SLOWDOWN  3u
@@ -527,12 +528,14 @@ static void cam_start_hw(uint32_t which) {
   cs->chip_id = 0;
   cs->words_read = 0;
   cs->overruns = 0;
-  /* With read mode 0x0025 both sensors send their top row first and Cb before
-   * Cr; the back picture comes the right way round and the front one as a
-   * mirror would show it, so the conversion changes nothing. */
-  cs->flip_v  = 0u;
-  cs->flip_h  = 0u;
-  cs->swap_uv = 0u;
+  /* With the same sensor setup the models differ. A New 3DS sends the top row
+   * first and Cb before Cr. The older models need both turned round, and the
+   * back camera mirrored. */
+  const AudioCtrl *ct = (const AudioCtrl *)AUDIO_CTRL_ADDR;
+  uint32_t old_model = (ct->socinfo & CAM_SOCINFO_LGR2) ? 0u : 1u;
+  cs->flip_v  = old_model;
+  cs->flip_h  = (old_model && which == CAM_BACK) ? 1u : 0u;
+  cs->swap_uv = old_model;
   cs->yc_mode = 2u;
   g_active_cam = which;
   g_p1 = g_p1_learned;

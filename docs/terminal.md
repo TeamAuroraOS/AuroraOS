@@ -680,7 +680,7 @@ uname [-a] [-s] [-n] [-r] [-m] [-o]
 |--------|--------|
 | `-s` | `AuroraOS` (the default) |
 | `-n` | the host, `n3ds` or `o3ds` |
-| `-r` | the version, for example `Beta 8 v0.1.7-everest` |
+| `-r` | the version, for example `Beta 8 v0.1.7.1-everest` |
 | `-m` | `armv5tel`, the ARM9 |
 | `-o` | `AuroraOS` |
 | `-a` | all of the above, in that order |
@@ -696,7 +696,7 @@ whole story.
 
 * `check` (the default) joins the saved network if needed, as
   [`ping`](#ping) does, asks `update.aurora3ds.xyz` about the newest release
-  and prints `AuroraOS Beta 8 v0.1.7-everest is up to date.`, or the
+  and prints `AuroraOS Beta 8 v0.1.7.1-everest is up to date.`, or the
   release's name, size and date, then its notes.
 * `install` checks the same way, then needs 20% battery or the charger,
   downloads the updater (`Downloading the updater: 120K of 251K` below the

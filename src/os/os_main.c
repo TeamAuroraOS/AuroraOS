@@ -1089,6 +1089,9 @@ static void accent_screen(void) {
       ui_sound_select();
       g_accent = accent_presets[sel];
       g_accent_idx = sel;
+      g_cfg.accent = (u8)sel;
+      user_config_save(&g_cfg);
+      theme_sync_menu_accent();
       ui_bg_invalidate(); /* the accent tints the wallpaper: recompose it */
       ui_bg_build();
       anim_transition(ANIM_FADE, ANIM_BOTH);
