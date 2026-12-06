@@ -13,7 +13,12 @@
 //
 // Circle Pad (or the New 3DS's C-stick): turn the camera
 // L / R (or ZL / ZR): closer / farther   A: pause the spin
-// Y: stop or start the light   START: quit
+// Y: stop or start the light   X: light test   START: quit
+//
+// The light test shows which part of the GPU lighting works: a red light
+// with no ambient (each object red on the side towards the light, black on
+// the other), a blue ambient with no light (everything evenly blue), then
+// the steps of the lighting as colours (g3d_debug_view()).
 #include <aurora_app.h>
 
 #include <math.h>
@@ -84,7 +89,17 @@ static void label(Vec3 at, const char *text) {
   g3d_select_eye(0);
 }
 
-static void draw_bottom(const G3dModel *model, bool paused) {
+#define LIGHT_TESTS 7
+static const char *const light_tests[LIGHT_TESTS][2] = {
+    {"normal", ""},
+    {"1 red light, no ambient", "red towards the light, black away"},
+    {"2 blue ambient, no light", "everything evenly blue"},
+    {"3 normals as given", "smooth colours; floor green"},
+    {"4 normals turned", "as 3; the cube's colours turn"},
+    {"5 normals unit length", "as 4, a little brighter"},
+    {"6 light strength", "white towards light, black away"}};
+
+static void draw_bottom(const G3dModel *model, bool paused, int test) {
   int draws, tris, us;
   const Screen B = SCREEN_BOTTOM;
   g3d_stats(&draws, &tris, &us);
@@ -105,6 +120,11 @@ static void draw_bottom(const G3dModel *model, bool paused) {
   else
     gfx_print(B, 12, 88, FONT_SMALL, COLOR_GRAY,
               "Put a model.g3d or model.glb in this app's data folder");
+  gfx_print(B, 12, 106, FONT_SMALL, test ? COLOR_AURORA : COLOR_GRAY,
+            "Light test (X): %s", light_tests[test][0]);
+  if (test)
+    gfx_print(B, 12, 124, FONT_SMALL, COLOR_AURORA, "Expected: %s",
+              light_tests[test][1]);
   gfx_print(B, 12, 152, FONT_SMALL, COLOR_WHITE, "%s: camera",
             hid_cstick_present() ? "Circle Pad or C-stick" : "Circle Pad");
   gfx_print(B, 12, 170, FONT_SMALL, COLOR_WHITE, "L / R: closer / farther");
@@ -154,13 +174,12 @@ int main(void) {
   float yaw = 0.6f, pitch = 0.35f, dist = 6.0f, spin = 0.0f, t = 0.0f;
   float sun = 0.8f;
   bool paused = false, sun_moves = true;
-  int frame = 0;
+  int frame = 0, test = 0;
 
   if (!g3d_init())
     fail("No 3D here");
   hid_cstick_present(); /* read the New 3DS's C-stick and ZL / ZR too */
 
-  g3d_light_color(RGB(255, 240, 220), RGB(70, 80, 110));
   g3d_background(RGB(40, 60, 110), RGB(12, 14, 26));
 
   tiles = checker(64, 4, RGB(110, 116, 140), RGB(80, 86, 106),
@@ -205,6 +224,9 @@ int main(void) {
       paused = !paused;
     if (down & KEY_Y)
       sun_moves = !sun_moves;
+    if (down & KEY_X)
+      test = (test + 1) % LIGHT_TESTS, frame = 0; /* bottom screen now */
+    g3d_debug_view(test >= 3 ? test - 2 : 0);
     hid_cpad(&cx, &cy);
     hid_cstick(&sx, &sy);
     if (sx || sy)
@@ -223,7 +245,15 @@ int main(void) {
      * normals each frame. */
     if (sun_moves)
       sun += 0.5f * dt;
-    g3d_light(vec3(cosf(sun), 0.9f, sinf(sun)), 0.3f);
+    /* Low over the scene, so each object has a clear dark side. */
+    g3d_light(vec3(cosf(sun), 0.35f, sinf(sun)), 0.15f);
+    /* After g3d_light(), which sets white light and a grey ambient. */
+    if (test == 1)
+      g3d_light_color(RGB(255, 0, 0), RGB(0, 0, 0));
+    else if (test == 2)
+      g3d_light_color(RGB(0, 0, 0), RGB(0, 0, 255));
+    else
+      g3d_light_color(RGB(255, 240, 220), RGB(40, 46, 70));
     if (sc.anim)
       g3d_animator_update(sc.anim, dt);
 
@@ -260,7 +290,7 @@ int main(void) {
     }
 
     if (frame++ % 15 == 0) /* the bottom screen four times a second */
-      draw_bottom(sc.model, paused);
+      draw_bottom(sc.model, paused, test);
   }
 
   g3d_animator_free(sc.anim);

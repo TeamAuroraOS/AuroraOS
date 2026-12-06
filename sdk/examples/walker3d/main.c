@@ -174,8 +174,8 @@ int main(void) {
     fail("No 3D here");
   hid_cstick_present(); /* the New 3DS's C-stick turns the camera */
   g3d_background(RGB(120, 170, 230), RGB(200, 225, 245));
+  g3d_light(vec3(0.5f, 1.0f, 0.3f), 0.35f); /* sets white and grey */
   g3d_light_color(RGB(255, 245, 230), RGB(90, 100, 120));
-  g3d_light(vec3(0.5f, 1.0f, 0.3f), 0.35f);
   make_level(&lv);
   make_player(&p, lv.spawn);
 

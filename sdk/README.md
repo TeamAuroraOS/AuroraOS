@@ -333,7 +333,7 @@ Everything is declared, with comments, in
 | Sound | `snd_load` (WAV), `snd_play`, `snd_play_volume`, `snd_music`, `snd_music_volume`, `snd_stop_music`, `snd_stop_sounds`, `snd_unload_all`, `snd_available` |
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
-| 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
+| 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`, `g3d_debug_view`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
 | Maths | `Vec3`, `vec3`, `vec3_add`, `vec3_sub`, `vec3_scale`, `vec3_dot`, `vec3_cross`, `vec3_length`, `vec3_normalize`, `vec3_lerp`; `Mat4`, `mat4_identity`, `mat4_mul`, `mat4_translate`, `mat4_scale`, `mat4_rotate_x`/`y`/`z`, `mat4_rotate`, `mat4_transform`, `mat4_inverse`, `mat4_apply`, `mat4_apply_dir`; `G3D_PI`, `G3D_DEG` |
 | Camera | `cam_allowed`, `cam_start`, `cam_stop`, `cam_ready`, `cam_frame_seq`, `cam_frame_bgr`, `cam_draw`, `cam_save_bmp`, `cam_set_led`; `CAMERA_FRONT`, `CAMERA_BACK` ([The camera](#the-camera)) |
 | Network | `net_available`, `net_connect`, `net_connected`, `net_error`, `net_address`, `net_resolve`, `net_ping`, `net_on_wait`, `net_tcp_exchange`; `http_get`, `http_post`, `http_request`, `http_header`, `http_free`, `http_download`, `http_url_encode`; and BSD sockets ([Sockets](#sockets)) |
@@ -352,8 +352,7 @@ Notes:
   bus, read only once the app calls `hid_cstick()` or `hid_cstick_present()`
   (call one at the start). `hid_cstick()` gives -127..127 like the circle
   pad, and `KEY_ZL`, `KEY_ZR` and `KEY_CSTICK_*` join the other buttons. On
-  other models, or if the chip stops answering, they stay 0. This has not
-  been tried on a console yet.
+  other models, or if the chip stops answering, they stay 0.
 * `app_delta()` is the time the last frame took, in seconds, for movement
   that does not depend on the frame rate (`x += speed * app_delta()`);
   `app_steps()` runs a simulation at a fixed rate instead.
@@ -436,12 +435,15 @@ see-through (drawn after the solid meshes, far to near) or added on top
 **Lighting** is worked out by the GPU for every vertex, every frame, by the
 SDK's lit vertex shader: one directional light, like the sun, and an ambient
 colour for the side facing away from it. `g3d_light()` sets the direction
-and how bright the shadowed side is, `g3d_light_color()` the two colours,
+and how bright the shadowed side is (and resets the colours to white and
+grey, so call `g3d_light_color()` after it), `g3d_light_color()` the two colours,
 and both can change every frame (a day going by, a flash). A mesh with
 normals is lit (the shapes and models have them); `g3d_mesh_lighting(m,
 false)` draws a mesh in its own colours, as for a sky or a glowing sign.
 `g3d_shade()` still works the same light out on the CPU, for baking it into
-an app's own colours.
+an app's own colours. `g3d_debug_view()` shows one step of the lighting as colour
+(the normals as given, turned, made unit length, or the light's strength),
+for finding out why a model is lit wrongly.
 
 **Culling** saves the GPU work twice over. Triangles turned away from the
 camera are skipped (`g3d_mesh_cull()`; on for the shapes and for glTF
@@ -852,11 +854,9 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   one directional light (no point lights or shadows), no normal maps or
   per-pixel lighting, morph targets not played, and no stereoscopic depth on
   an Old 3DS yet ([3D](#3d)). The 3D was checked on a PC
-  ([`tests/g3d`](tests/g3d/README.md)) but has not been run on a console
-  yet; the OS code under it has. Two details depend on the hardware and
-  are one constant each if a console shows them wrong (the cube's inside
-  showing, an upside-down render target), and the lit shader was assembled
-  by hand; the [test README](tests/g3d/README.md) says how to check each.
+  ([`tests/g3d`](tests/g3d/README.md)), and the `scene3d` and `walker3d`
+  examples on a New 3DS (2026-12-06: lighting, culling, collision, the
+  C-stick, 60 fps); not yet on an Old 3DS.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD
@@ -864,7 +864,6 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   at a time, UDP datagrams sent up to 524 bytes, no IPv6, no TLS on a socket or `net_tcp_exchange()`
   ([Sockets](#sockets)). The sockets are new: they were run on a PC against
   a model of the core, not yet on a console.
-* The New 3DS's C-stick, ZL and ZR are read, but not yet on a console.
 * One thread; no interrupts.
 * `stdin` is empty; there is no on-screen keyboard API yet.
 * `AURC` apps need this version of the OS; older ones refuse them (build

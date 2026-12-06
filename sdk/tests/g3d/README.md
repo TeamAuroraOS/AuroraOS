@@ -47,7 +47,8 @@ addresses in 32-bit words: `gcc -m32` (on Debian or Ubuntu, install
 * texture orientation: an image's top left at texture coordinate (0, 0), on
   a mesh and on a sprite;
 * lighting: the side facing the light brighter than the side away from it,
-  and an unlit mesh drawn at its own colours;
+  a red light leaving the far side black, the four `g3d_debug_view()`
+  steps, and an unlit mesh drawn at its own colours;
 * culling: a closed cube losing its back faces (and keeping its front ones),
   a mirrored transform culling the right faces, and objects outside the view
   not drawn at all;
@@ -86,8 +87,12 @@ particular are worth looking at on a console, and each is one constant in
   instead of its outside, the PICA200 counts the winding the other way.
 * **Render targets** (`G3D_TARGET_FLIP_Y`): if the `scene3d` minimap is
   upside down, the GPU writes a target's rows the other way.
-* **The C-stick** (`sdk/runtime/app_hid.c`): read over I2C on a New 3DS,
-  untested on hardware; `hid_cstick_present()` says whether it answered.
+* **The C-stick** (`sdk/runtime/app_hid.c`): read over I2C on a New 3DS;
+  `hid_cstick_present()` says whether it answered.
+
+On a New 3DS (2026-12-06): `scene3d` and `walker3d` ran at 60 fps, with the
+C-stick, collision, culling and GPU lighting working; each step of the
+lighting checked with scene3d's light test (X).
 
 The decoder samples textures at their first level, nearest texel, and does
 no anti-aliasing, so its frames are rougher than a console's.

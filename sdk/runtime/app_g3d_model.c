@@ -940,6 +940,7 @@ void g3d_animator_play(G3dAnimator *a, int clip, bool loop, float fade) {
   a->loop = loop;
   a->time = 0.0f;
   a->done = false;
+  a->posed = false;
   a->fade = 0.0f;
   a->fade_len = fade > 0.0f ? fade : 0.0f;
 }
@@ -1018,6 +1019,7 @@ static void sample(const G3dChan *c, float t, float out[4]) {
 
 void g3d_animator_update(G3dAnimator *a, float dt) {
   const G3dModel *m;
+  bool still;
   if (!a)
     return;
   m = a->m;
@@ -1035,6 +1037,12 @@ void g3d_animator_update(G3dAnimator *a, float dt) {
       a->time = 0.0f;
     }
   }
+
+  /* No clip moving and no fade: the pose stands still, so once it has been
+   * worked out (skinning is most of the cost) there is nothing to do. */
+  still = (a->clip < 0 || a->done) && a->fade >= a->fade_len;
+  if (still && a->posed)
+    return;
 
   pose_rest(m, a->t, a->r, a->s);
   if (a->clip >= 0) {
@@ -1065,6 +1073,7 @@ void g3d_animator_update(G3dAnimator *a, float dt) {
   for (int i = 0; i < m->nmesh; i++)
     if (m->part[i].skin >= 0 && a->mesh[i].base)
       skin_part(m, &m->part[i], a->world, &a->mesh[i]);
+  a->posed = still;
 }
 
 void g3d_draw_animator(const G3dAnimator *a, const Mat4 *transform) {

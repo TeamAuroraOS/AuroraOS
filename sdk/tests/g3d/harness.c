@@ -299,6 +299,28 @@ static void test_lighting(void) {
   pixel(fb_top, (int)lx, (int)ly, c);
   CHECK(c[0] == 0 && c[1] == 0 && c[2] == 0);
 
+  /* The debugging views: |n| for views 1-3 (the transform is none), the
+   * light's strength for 4. At (+-0.7, 0, 0.7) n is about (0.7, 0, 0.7). */
+  for (int v = 1; v <= 4; v++) {
+    int l[3];
+    g3d_debug_view(v);
+    g3d_begin(&fc);
+    g3d_draw(s, NULL);
+    CHECK(g3d_end());
+    pixel(fb_top, (int)rx, (int)ry, c);
+    pixel(fb_top, (int)lx, (int)ly, l);
+    printf("debug view %d: right %d %d %d, left %d %d %d\n", v, c[0], c[1],
+           c[2], l[0], l[1], l[2]);
+    if (v < 4) {
+      CHECK(NEAR(c[0], 178, 25) && c[1] < 25 && NEAR(c[2], 178, 25));
+      CHECK(NEAR(l[0], 178, 25) && l[1] < 25 && NEAR(l[2], 178, 25));
+    } else {
+      CHECK(NEAR(c[0], 178, 25) && NEAR(c[1], 178, 25) && NEAR(c[2], 178, 25));
+      CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0);
+    }
+  }
+  g3d_debug_view(0);
+
   g3d_mesh_lighting(s, false);
   g3d_begin(&fc);
   g3d_draw(s, NULL);

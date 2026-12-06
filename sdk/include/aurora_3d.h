@@ -203,6 +203,12 @@ void g3d_light(Vec3 towards_light, float ambient);
 /* Coloured light: the light's colour and the ambient colour, 0xRRGGBB
  * (g3d_light() makes them white and grey). */
 void g3d_light_color(uint32_t light, uint32_t ambient);
+/* A debugging aid: lit meshes show one step of the GPU's lighting as their
+ * colour. 0: off (lit as usual). 1: the normals as the vertices give them,
+ * |x|, |y|, |z| as red, green, blue. 2: the same turned by each draw's
+ * transform. 3: those made unit length. 4: the light's strength on the
+ * surface, black (facing away) to white (facing it). */
+void g3d_debug_view(int view);
 /* `color` lit by that light for a surface facing `normal`, worked out on
  * the CPU: for baking light into an app's own colours. */
 uint32_t g3d_shade(uint32_t color, Vec3 normal);

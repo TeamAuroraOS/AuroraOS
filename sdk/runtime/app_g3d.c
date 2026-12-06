@@ -244,6 +244,7 @@ static bool g_light_norm;
 static float g_light_col[3] = {0.6f, 0.6f, 0.6f};
 static float g_ambient[3] = {0.4f, 0.4f, 0.4f};
 static float g_strength = 1.0f;
+static int g_debug_view; /* 0, or a step of the lighting shown as colour */
 
 static bool g_stereo;      /* the top screen is in stereo mode */
 static bool g_frame_3d;    /* g3d_end() drew since the last present */
@@ -293,6 +294,10 @@ void g3d_light_color(uint32_t light, uint32_t ambient) {
     g_light_col[i] = (float)((light >> sh) & 0xFFu) * (1.0f / 255.0f);
     g_ambient[i] = (float)((ambient >> sh) & 0xFFu) * (1.0f / 255.0f);
   }
+}
+
+void g3d_debug_view(int view) {
+  g_debug_view = view >= 1 && view <= 4 ? view : 0;
 }
 
 uint32_t g3d_shade(uint32_t color, Vec3 normal) {
@@ -1158,7 +1163,7 @@ static void inputs(P3dList *l, int n) {
 
 typedef struct {
   int inputs;   /* 3 or 4, as last set */
-  int lit;      /* -1 unknown, else the program running */
+  int lit;      /* -1 unknown, else the entry point running */
   int cull;     /* -1 unknown, else the mode set */
   u32 back;     /* the cull mode that drops back faces in this frame */
 } State;
@@ -1167,6 +1172,9 @@ static void draw_mesh(P3dList *l, State *st, const Draw *d, const Mat4 *vp) {
   const G3dMesh *m = d->mesh;
   const int see_through = d->blend == G3D_ALPHA || d->blend == G3D_ADD;
   const int lit = m->lit ? 1 : 0;
+  const int entry = !lit           ? (int)G3D_SHADER_MAIN
+                    : g_debug_view ? (int)G3D_SHADER_DEBUG_MAIN(g_debug_view)
+                                   : (int)G3D_SHADER_LIT_MAIN;
   const int back = d->mirror ? (int)(st->back ^ 3u) : (int)st->back;
   const int cull = m->cull ? back : P3D_CULL_NONE;
   P3dMtx mvp;
@@ -1176,9 +1184,9 @@ static void draw_mesh(P3dList *l, State *st, const Draw *d, const Mat4 *vp) {
     inputs(l, 4);
     st->inputs = 4;
   }
-  if (st->lit != lit) {
-    p3d_entry(l, lit ? G3D_SHADER_LIT_MAIN : G3D_SHADER_MAIN);
-    st->lit = lit;
+  if (st->lit != entry) {
+    p3d_entry(l, (u32)entry);
+    st->lit = entry;
   }
   if (st->cull != cull) {
     p3d_cull(l, (u32)cull);
@@ -1325,7 +1333,7 @@ static u32 build(P3dList *l, float eye, u32 nblend) {
   p3d_blend(l, 0);
   if (st.cull != P3D_CULL_NONE)
     p3d_cull(l, P3D_CULL_NONE);
-  if (st.lit)
+  if (st.lit != (int)G3D_SHADER_MAIN)
     p3d_entry(l, G3D_SHADER_MAIN);
 
   for (u32 i = 0; i < g_ndraw; i++) {

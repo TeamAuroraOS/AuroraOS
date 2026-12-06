@@ -118,6 +118,7 @@ struct G3dAnimator {
   int clip, from;
   float time, from_time, speed, fade, fade_len;
   bool loop, from_loop, done;
+  bool posed; /* the meshes hold the pose, which is standing still */
 };
 
 /* The loaders' common form, before GPU buffers (app_g3d_model.c builds a
