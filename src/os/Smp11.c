@@ -227,6 +227,8 @@ static void tt_build(const SmpMapEntry *map, uint32_t count) {
   dsb();
 }
 
+static int job_active;
+
 /* Running jobs must have ended; nothing of the last one may be in the L2. */
 static void job_start(const SmpJob *j) {
   SmpJob copy;
@@ -238,6 +240,7 @@ static void job_start(const SmpJob *j) {
     copy.map_count = SMP_MAP_MAX;
 
   tt_build(copy.map, copy.map_count);
+  job_active = 1;
   b->stop = 0;
   dsb();
   mmu11_off();
@@ -261,12 +264,16 @@ static int jobs_running(void) {
   return 0;
 }
 
+/* From a job's start to SMP_OP_END; SmpBlock holds noise before the first. */
+int smp11_busy(void) { return job_active && jobs_running(); }
+
 static void jobs_end(void) {
   uint32_t t0 = core11_now_us();
   b->stop = 1u;
   dsb();
   while (jobs_running() && core11_now_us() - t0 < JOBS_END_US)
     ;
+  job_active = 0;
   video11_reset();
   mmu11_off();
   mmu11_on();

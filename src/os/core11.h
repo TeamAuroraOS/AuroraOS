@@ -113,6 +113,8 @@ void wifi11_boot(uint32_t opts);
 void wifi11_net(uint32_t op);
 /* Keeps a WIFI_NETOP_TCP_BG connection going; every pass of the main loop. */
 void wifi11_tick(void);
+/* A TCP_BG connection or the UDP port is up. */
+int wifi11_background(void);
 
 void gpu11_run(void);
 /* Leaves framebuffer A on screen, for whatever runs on the panels next. */
@@ -161,6 +163,8 @@ void video11_init(void);
 
 /* AUDIO_CMD_SMP: arg is the op's operand (smp.h). */
 void smp11_command(AudioCtrl *ct, uint32_t op, uint32_t arg);
+/* Another core is running a job. */
+int smp11_busy(void);
 /* After Clock11.c has had the timer or changed the clock. */
 void core11_clock_restart(AudioCtrl *ct);
 

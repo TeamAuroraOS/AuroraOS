@@ -335,6 +335,9 @@ the GPU works as before and needs no cache maintenance: `dcache_clean()` and its
 kin only order writes now. `AudioCtrl.core_flags` says what is on
 (`AUDIO_FLAG_CACHES`, `AUDIO_FLAG_L2`), and `systemctl status core11` shows it.
 
+From core 155 they are also off while the core does Wi-Fi work ([`wifi.md`](wifi.md),
+"Wi-Fi runs uncached").
+
 Holding SELECT at boot leaves the core's caches and New 3DS full power off, as it
 does the ARM9's MPU, so a build that misbehaves with them still starts.
 

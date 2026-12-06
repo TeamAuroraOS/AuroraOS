@@ -3287,6 +3287,8 @@ static void wifi_net_after(WifiShared *w) {
 
 #define TCP_BG_KEYS_US 100000u /* how often a group rekey is looked for */
 
+int wifi11_background(void) { return g_tcp_bg || g_udp_bg; }
+
 void wifi11_tick(void) {
   WifiShared *w = (WifiShared *)WIFI_SHARED_ADDR;
   WifiNetIo *io = (WifiNetIo *)WIFI_NET_ADDR;

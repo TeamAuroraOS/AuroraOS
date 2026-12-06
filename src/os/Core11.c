@@ -231,6 +231,17 @@ void core11_sleep_poll(void) {
   dsb();
 }
 
+/* The Wi-Fi driver was proven on an uncached core, and with the caches (and a
+ * New 3DS's L2) the network fails. So they are off for a Wi-Fi command and for
+ * as long as a connection or the UDP port stays up. Not while other cores run
+ * jobs: the L2 is theirs too. */
+static void wifi_pace(int wifi_active) {
+  if (wifi_active && !smp11_busy())
+    mmu11_off();
+  else
+    mmu11_on();
+}
+
 void audio11_main(void) {
   AudioCtrl *ct = (AudioCtrl *)AUDIO_CTRL_ADDR;
   uint32_t lid_t, menu_t, touch_t;
@@ -279,6 +290,9 @@ void audio11_main(void) {
       uint32_t cmd = ct->cmd;
       uint32_t arg0 = ct->arg0;
       if (!audio11_command(ct, cmd, arg0)) {
+        if (cmd == AUDIO_CMD_WIFI || cmd == AUDIO_CMD_WIFI_BOOT ||
+            cmd == AUDIO_CMD_WIFI_NET)
+          wifi_pace(1);
         if (cmd == AUDIO_CMD_WIFI)
           wifi11_probe();
         else if (cmd == AUDIO_CMD_WIFI_BOOT)
@@ -320,6 +334,7 @@ void audio11_main(void) {
       touch11_poll();
     }
     stereo11_tick();
+    wifi_pace(wifi11_background());
     wifi11_tick();
     video11_tick();
     cam11_tick();

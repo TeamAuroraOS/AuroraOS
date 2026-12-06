@@ -776,6 +776,21 @@ uses channel 1 selects it around its own `wifi_tcp_*` calls. The C SDK's `listen
 (see `sdk/README.md`, *Sockets*). None of this is recorded as tried on a
 console.
 
+### Wi-Fi runs uncached
+
+Beta 8, the first release with the core's caches (every model) and full power
+(804 MHz and the L2, New models), was reported as joining and getting an address
+while much of what followed failed, more on New models. Beta 7 ran the core at
+268 MHz with neither. The suspected cause is timing: the driver's gaps between
+SDIO commands had only ever come from how slowly uncached code runs. Which
+access needs the time is not known.
+
+From core 155 `wifi_pace()` (`Core11.c`) turns the caches and the L2 off for a
+probe, a boot or a network operation, and keeps them off while a `TCP_BG`
+connection or the UDP port is up. The clock is left alone. They stay on while
+other cores run jobs, since the L2 is theirs too. This was built, not yet tried
+on a console. Expect the download rate of before core 124 (about 160 KB/s).
+
 ### When a session stops working
 
 Nothing reads the chip between commands, and much of what can go wrong with
