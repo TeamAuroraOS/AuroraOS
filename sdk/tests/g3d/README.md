@@ -91,8 +91,9 @@ particular are worth looking at on a console, and each is one constant in
   `hid_cstick_present()` says whether it answered.
 
 On a New 3DS (2026-12-06): `scene3d` and `walker3d` ran at 60 fps, with the
-C-stick, collision, culling and GPU lighting working; each step of the
-lighting checked with scene3d's light test (X).
+C-stick, collision, culling, the render target's orientation (both constants
+are right as they are) and GPU lighting working; each step of the lighting
+checked with scene3d's light test (X).
 
 The decoder samples textures at their first level, nearest texel, and does
 no anti-aliasing, so its frames are rougher than a console's.
