@@ -89,8 +89,11 @@ folder made and calls `fs_mkdir(app_dir())` itself.
 
 Examples: `sdk/examples/hello`, `demo` (shapes, fonts, painting, saving a
 BMP), `bricks` (a breakout game that keeps its high score), `net` (the
-network) and `scene3d` (3D: textured shapes, a see-through block, a sprite and
-labels, stereoscopic 3D, and a glTF model from its data folder).
+network), `scene3d` (3D: textured shapes lit by the GPU, a see-through block,
+a sprite and labels, a map drawn into a render target, stereoscopic 3D, and a
+glTF or `.g3d` model from its data folder, animated) and `walker3d` (a
+character walking and jumping around a level, with collision, animation and
+a third-person camera).
 
 A C app has run on a New 3DS: the CPU stress test (`cpu-stress/`, 2026-10-08)
 drew both screens, read the buttons and the battery, and wrote its results

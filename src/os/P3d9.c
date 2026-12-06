@@ -173,13 +173,17 @@ u32 p3d_f31(float f) {
 }
 
 void p3d_target(P3dList *l) {
-  const u32 dim = 0x01000000u | ((GPU_P3D_H - 1u) << 12) | GPU_P3D_W;
-  const u32 loc[3] = {GPU_P3D_DEPTH >> 3, GPU_P3D_COLOR >> 3, dim};
+  p3d_target_at(l, GPU_P3D_COLOR, GPU_P3D_DEPTH, GPU_P3D_W, GPU_P3D_H);
+}
+
+void p3d_target_at(P3dList *l, u32 color, u32 depth, u32 w, u32 h) {
+  const u32 dim = 0x01000000u | ((h - 1u) << 12) | w;
+  const u32 loc[3] = {depth >> 3, color >> 3, dim};
   const u32 masks[4] = {0xF, 0xF, 0x3, 0x3}; /* colour and depth+stencil */
-  const u32 view[4] = {p3d_f24(GPU_P3D_W / 2.0f),
-                       p3d_f31(2.0f / GPU_P3D_W) << 1,
-                       p3d_f24(GPU_P3D_H / 2.0f),
-                       p3d_f31(2.0f / GPU_P3D_H) << 1};
+  const u32 view[4] = {p3d_f24((float)w / 2.0f),
+                       p3d_f31(2.0f / (float)w) << 1,
+                       p3d_f24((float)h / 2.0f),
+                       p3d_f31(2.0f / (float)h) << 1};
   const u32 scissor[3] = {0, 0, 0};
 
   p3d_write(l, R_FB_INVALIDATE, 0xF, 1);
@@ -267,6 +271,12 @@ void p3d_shader(P3dList *l, const P3dShader *s) {
   for (u32 i = 0; i < s->consts_n; i++)
     p3d_write_seq(l, R_VSH_FLOATUNIF_CFG, s->consts + i * 4u, 4);
 }
+
+void p3d_entry(P3dList *l, u32 main) {
+  p3d_write(l, R_VSH_ENTRYPOINT, 0xF, 0x7FFF0000u | (main & 0xFFFFu));
+}
+
+void p3d_cull(P3dList *l, u32 mode) { p3d_write(l, R_CULL, 0xF, mode & 3u); }
 
 void p3d_inputs2(P3dList *l) {
   /* Two attributes, each four floats (format 0xF); attributes 2..11 fixed. */
@@ -381,6 +391,14 @@ void p3d_uniform(P3dList *l, u32 reg, const P3dMtx *m) {
       v[r * 4 + c] = p3d_f32(m->m[r][3 - c]);
   p3d_write(l, R_VSH_FLOATUNIF_CFG, 0xF, 0x80000000u | reg);
   p3d_write_port(l, R_VSH_FLOATUNIF_DATA, v, 16);
+}
+
+/* One vector, as four 32-bit floats, w first. */
+void p3d_uniform_vec(P3dList *l, u32 reg, const float v[4]) {
+  const u32 w[4] = {p3d_f32(v[3]), p3d_f32(v[2]), p3d_f32(v[1]),
+                    p3d_f32(v[0])};
+  p3d_write(l, R_VSH_FLOATUNIF_CFG, 0xF, 0x80000000u | reg);
+  p3d_write_port(l, R_VSH_FLOATUNIF_DATA, w, 4);
 }
 
 void p3d_draw_begin(P3dList *l, u32 primitive) {

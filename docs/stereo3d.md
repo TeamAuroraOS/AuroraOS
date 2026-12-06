@@ -188,6 +188,14 @@ texture coordinate and colour. The Makefile runs picasso
 into `build/model_shbin.h`: code, operand descriptors, output map, constants
 and uniform registers. Picasso ships with devkitPro's 3DS tools.
 
+C apps (SDK 1.8) upload the same program with a second one after it in the
+same code block, `sdk/runtime/g3d_lit.v.pica`, which also reads a normal
+(input 3) and multiplies the colour by one directional light and an ambient
+colour, worked out per vertex each frame; a draw picks a program with the
+shader entry point (`p3d_entry()`). They also use face culling
+(`p3d_cull()`) and render targets other than the screen (`p3d_target_at()`).
+See [`sdk/README.md`](../sdk/README.md#how-it-works).
+
 ## What has been checked
 
 On the PC, with no PICA200 to run on:

@@ -259,6 +259,7 @@ static u32 g_frame_ticks; /* one 60 Hz frame in timer ticks */
 static u32 g_last_frame;
 static u32 g_fps_t0, g_fps_frames;
 static int g_fps;
+static float g_delta = 1.0f / 60.0f, g_step_acc;
 
 bool app_loop(void) {
   u32 now;
@@ -282,6 +283,12 @@ bool app_loop(void) {
     while (now - g_last_frame < g_frame_ticks)
       now = (u32)app_ticks64();
   }
+  {
+    /* Seconds since the last pass, for movement; a long stall counts as a
+     * tenth of a second so a game does not jump. */
+    float dt = (float)(now - g_last_frame) / (float)timer_hz();
+    g_delta = dt < 0.0001f ? 0.0001f : dt > 0.1f ? 0.1f : dt;
+  }
   g_last_frame = now;
 
   g_fps_frames++;
@@ -298,6 +305,22 @@ bool app_loop(void) {
 void app_quit(void) { g_quit = true; }
 
 int app_fps(void) { return g_fps; }
+
+float app_delta(void) { return g_delta; }
+
+int app_steps(float step, int max_steps) {
+  int n = 0;
+  if (!(step > 0.0f))
+    return 0;
+  g_step_acc += g_delta;
+  while (g_step_acc >= step && n < max_steps) {
+    g_step_acc -= step;
+    n++;
+  }
+  if (n == max_steps && g_step_acc >= step)
+    g_step_acc = 0.0f; /* too far behind: the rest is dropped */
+  return n;
+}
 
 void app_entry(void) {
   static char *argv[2];

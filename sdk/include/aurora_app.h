@@ -65,6 +65,17 @@ void app_quit(void);
 /* Frames shown per second, measured over the last second of app_loop(). */
 int app_fps(void);
 
+/* Seconds between the last two app_loop() passes (1/60 at full speed), for
+ * moving things at the same speed whatever the frame rate: x += speed *
+ * app_delta(). At most a tenth of a second, so a stall does not make a game
+ * jump. App time: a closed lid does not count. (SDK 1.8) */
+float app_delta(void);
+/* For a simulation stepped at a fixed rate (physics at 60 a second, say):
+ * how many steps of `step` seconds to run this frame to keep up with app
+ * time, at most `max_steps` (the rest is dropped). Call once a frame:
+ *   for (int n = app_steps(1.0f / 60, 4); n > 0; n--) update(1.0f / 60); */
+int app_steps(float step, int max_steps);
+
 /* True when the app was started from the Home Menu, the Files app or the
  * Terminal. Only then are the GPU, sound, touch and the circle pad there
  * (the ARM11 core that runs them belongs to the OS), and only then does
@@ -239,15 +250,26 @@ int con_rows(void); /* 30 */
 #define KEY_L      (1u << 9)
 #define KEY_X      (1u << 10)
 #define KEY_Y      (1u << 11)
+/* New 3DS, New 3DS XL and New 2DS XL, once hid_cstick_present() or
+ * hid_cstick() has been called (SDK 1.8): */
+#define KEY_ZL     (1u << 14)
+#define KEY_ZR     (1u << 15)
 /* Touching the bottom screen. */
 #define KEY_TOUCH  (1u << 20)
 /* The circle pad pushed most of the way in a direction. */
+/* The New 3DS's C-stick pushed about a third of the way, as buttons. */
+#define KEY_CSTICK_RIGHT (1u << 24)
+#define KEY_CSTICK_LEFT  (1u << 25)
+#define KEY_CSTICK_UP    (1u << 26)
+#define KEY_CSTICK_DOWN  (1u << 27)
 #define KEY_CPAD_RIGHT (1u << 28)
 #define KEY_CPAD_LEFT  (1u << 29)
 #define KEY_CPAD_UP    (1u << 30)
 #define KEY_CPAD_DOWN  (1u << 31)
 #define KEY_DPAD (KEY_RIGHT | KEY_LEFT | KEY_UP | KEY_DOWN)
 #define KEY_CPAD (KEY_CPAD_RIGHT | KEY_CPAD_LEFT | KEY_CPAD_UP | KEY_CPAD_DOWN)
+#define KEY_CSTICK \
+  (KEY_CSTICK_RIGHT | KEY_CSTICK_LEFT | KEY_CSTICK_UP | KEY_CSTICK_DOWN)
 
 /* Reads every input once. app_loop() calls it; a loop of your own should
  * call it once per pass, which also keeps HOME working. */
@@ -273,6 +295,15 @@ bool hid_touch_in(int x, int y, int w, int h);
 /* The circle pad, -127..127 on each axis, +x right and +y up, 0 inside a
  * small dead zone. */
 void hid_cpad(int *x, int *y);
+/* The New 3DS's C-stick, the same way: -127..127, +x right, +y up, 0 in its
+ * dead zone, and always 0 on other models (SDK 1.8). It and ZL / ZR come
+ * from a chip of their own, which hid_scan() reads from the first time the
+ * app calls hid_cstick() or hid_cstick_present(): call one at the start to
+ * get KEY_ZL, KEY_ZR and KEY_CSTICK_* as well. If the chip stops answering
+ * for two seconds the SDK leaves it alone. */
+void hid_cstick(int *x, int *y);
+/* True on a New 3DS whose C-stick and ZL / ZR answered. */
+bool hid_cstick_present(void);
 
 /* Shows the screens, then waits until one of `keys` is pressed (or touched,
  * with KEY_TOUCH) and returns which. HOME still works while it waits. */

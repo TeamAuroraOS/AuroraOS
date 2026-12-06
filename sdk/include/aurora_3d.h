@@ -26,8 +26,14 @@
  * Stereoscopic 3D comes for free: when the 3D slider is up, g3d_end() draws
  * the scene once for each eye and app_loop() shows both. See g3d_stereo().
  *
- * Lighting is baked into vertex colours on the CPU when a mesh is made
- * (g3d_light()), not computed by the GPU each frame. */
+ * Meshes with normals (the ready-made shapes, models, and an app's own
+ * meshes that give them) are lit by the GPU every frame: one directional
+ * light and an ambient colour (g3d_light()). Meshes outside the camera's
+ * view are skipped before they reach the GPU.
+ *
+ * Also here: animated models (skins and clips, g3d_animator_), drawing into
+ * textures (g3d_target_new()), and collision with a character body
+ * (g3d_world_, g3d_body_move()). */
 #ifndef AURORA_3D_H
 #define AURORA_3D_H
 
@@ -133,6 +139,9 @@ typedef struct {
   float u, v;     /* texture coordinate: (0, 0) is the image's top left,
                      (1, 1) its bottom right */
   uint32_t color; /* 0xRRGGBB, multiplied with the texture; RGB() */
+  float nx, ny, nz; /* the normal, for lighting: the way the surface faces,
+                       any length. A mesh whose normals are all (0, 0, 0)
+                       is drawn unlit, in its colours as they are. */
 } G3dVertex;
 
 /* How a mesh mixes with what is behind it. */
@@ -147,7 +156,8 @@ typedef enum {
 } G3dBlend;
 
 /* A mesh from triangles: `indices` lists three vertex numbers a triangle,
- * or is NULL for vertices that are already three a triangle. Up to 65,535
+ * or is NULL for vertices that are already three a triangle, counter-
+ * clockwise seen from the front (as glTF has them). Up to 65,535
  * vertices. The data is copied; NULL with g3d_error() when it cannot be
  * made. Free with g3d_mesh_free(). */
 G3dMesh *g3d_mesh_new(const G3dVertex *vertices, int nvertices,
@@ -166,8 +176,15 @@ void g3d_mesh_blend(G3dMesh *m, G3dBlend blend);
  * meshes only. */
 void g3d_mesh_alpha(G3dMesh *m, int alpha);
 int g3d_mesh_triangles(const G3dMesh *m);
+/* Back faces (triangles turned away from the camera) not drawn: half the
+ * work for closed shapes. On for the ready-made shapes and single-sided
+ * glTF materials, off for meshes made with g3d_mesh_new(). */
+void g3d_mesh_cull(G3dMesh *m, bool cull);
+/* Lit by g3d_light() (meshes with normals, the default), or drawn in their
+ * colours as they are, as for a sky or a glowing sign. */
+void g3d_mesh_lighting(G3dMesh *m, bool lit);
 
-/* Ready-made shapes, centred on the origin and lit by g3d_light(). Texture
+/* Ready-made shapes, centred on the origin, with normals. Texture
  * coordinates run 0..1 across each face (`repeat` times across a plane). */
 G3dMesh *g3d_mesh_cube(float size, uint32_t color);
 G3dMesh *g3d_mesh_box(float width, float height, float depth,
@@ -178,13 +195,16 @@ G3dMesh *g3d_mesh_plane(float width, float depth, uint32_t color,
 /* `segments` around (8..64; 0 means 24). */
 G3dMesh *g3d_mesh_sphere(float radius, int segments, uint32_t color);
 
-/* The light baked into shapes and models made after this call: a
- * direction pointing towards the light, and how bright the side facing
- * away from it is, 0 (black) .. 1 (unlit). The default comes from above,
- * to the front and right, with an ambient of 0.4. */
+/* The light, used by every frame from the next g3d_end(): a direction
+ * pointing towards it (as from the sun), and how bright the side facing
+ * away from it is, 0 (black) .. 1 (as bright as the lit side). The default
+ * comes from above, to the front and right, with an ambient of 0.4. */
 void g3d_light(Vec3 towards_light, float ambient);
-/* `color` lit by that light, for a surface facing `normal`: for lighting
- * the vertices of an app's own meshes. */
+/* Coloured light: the light's colour and the ambient colour, 0xRRGGBB
+ * (g3d_light() makes them white and grey). */
+void g3d_light_color(uint32_t light, uint32_t ambient);
+/* `color` lit by that light for a surface facing `normal`, worked out on
+ * the CPU: for baking light into an app's own colours. */
 uint32_t g3d_shade(uint32_t color, Vec3 normal);
 
 /* ---- Textures --------------------------------------------------------
@@ -209,15 +229,19 @@ int g3d_texture_height(const G3dTexture *t);
 
 /* ---- Models ----------------------------------------------------------
  * glTF 2.0 files, binary (.glb) or text (.gltf, with its .bin and images
- * beside it), as Blender exports them. The whole scene is baked into one
- * static model: node transforms, base colours, vertex colours, emission and
- * base colour textures (PNG or JPEG), lit by g3d_light(). Skins and
- * animations are not played; the SDK's cgltf (<cgltf.h>) reads them for an
- * app that wants to (see sdk/examples/3D-PlayTest). */
+ * beside it), as Blender exports them: the scene's meshes with their node
+ * transforms, base colours, vertex colours, emission, base colour textures
+ * (PNG or JPEG) and alpha modes, the nodes themselves (for spawn points and
+ * the like), skins and animation clips (played by g3d_animator_).
+ *
+ * Or .g3d files, which sdk/g3dconv.py makes from glTF on a PC: the same
+ * model with its textures already in the GPU's layout, so it loads many
+ * times faster (no JSON, no PNG or JPEG decoding). g3d_model_load() takes
+ * either; textures likewise come as .g3t files from g3dconv.py. */
 
 G3dModel *g3d_model_load(const char *path);
-/* A .glb already in memory, e.g. built into the app. */
-G3dModel *g3d_model_load_memory(const void *glb, size_t size);
+/* A .glb or .g3d file already in memory, e.g. built into the app. */
+G3dModel *g3d_model_load_memory(const void *data, size_t size);
 void g3d_model_free(G3dModel *m);
 /* Each part has a material of its own; parts are meshes and can be
  * restyled with the g3d_mesh_ calls (but not freed). */
@@ -226,6 +250,50 @@ G3dMesh *g3d_model_mesh(const G3dModel *m, int i);
 /* The box around every vertex, in the model's own space. */
 void g3d_model_bounds(const G3dModel *m, Vec3 *min, Vec3 *max);
 int g3d_model_triangles(const G3dModel *m);
+/* The model's nodes (glTF objects: meshes, empties, bones), by number or
+ * name, with where each sits in the model at rest: empties named "Spawn",
+ * "Coin.003" and so on place things in a level made in Blender. */
+int g3d_model_node_count(const G3dModel *m);
+const char *g3d_model_node_name(const G3dModel *m, int node);
+/* -1 when there is none. Case is ignored. */
+int g3d_model_node_find(const G3dModel *m, const char *name);
+Mat4 g3d_model_node_matrix(const G3dModel *m, int node);
+
+/* ---- Animation --------------------------------------------------------
+ * A model's clips (glTF animations) moving its nodes and skins. A
+ * G3dAnimator is one posed copy of a model, so many characters can share a
+ * model, each with its own animator. Skinned vertices are worked out on the
+ * CPU in fixed point, up to four bones a vertex. */
+
+typedef struct G3dAnimator G3dAnimator;
+
+int g3d_model_clip_count(const G3dModel *m);
+const char *g3d_model_clip_name(const G3dModel *m, int clip);
+float g3d_model_clip_length(const G3dModel *m, int clip); /* seconds */
+/* The clip named `name`, or else the first whose name contains it ("walk"
+ * finds "Armature|Walk"); case is ignored. -1 when there is none. */
+int g3d_model_clip_find(const G3dModel *m, const char *name);
+
+/* The model must stay until the animator is freed. Starts at rest. */
+G3dAnimator *g3d_animator_new(const G3dModel *m);
+void g3d_animator_free(G3dAnimator *a);
+/* Plays `clip` from its start, fading from what was playing over
+ * `fade_seconds` (0 cuts). Clip -1 goes back to the rest pose. Playing the
+ * clip that is already playing changes nothing. */
+void g3d_animator_play(G3dAnimator *a, int clip, bool loop,
+                       float fade_seconds);
+/* 1 is as made, 2 twice as fast, 0 paused. */
+void g3d_animator_speed(G3dAnimator *a, float speed);
+/* Moves time on by `seconds` (app_delta()) and poses the model. */
+void g3d_animator_update(G3dAnimator *a, float seconds);
+int g3d_animator_clip(const G3dAnimator *a);
+float g3d_animator_time(const G3dAnimator *a);
+/* A clip that does not loop has reached its end. */
+bool g3d_animator_done(const G3dAnimator *a);
+/* Where a node is now, in the model's space: to hold a sword in a hand,
+ * draw it with mat4_mul(transform, g3d_animator_node_matrix(a, hand)). */
+Mat4 g3d_animator_node_matrix(const G3dAnimator *a, int node);
+void g3d_draw_animator(const G3dAnimator *a, const Mat4 *transform);
 
 /* ---- Drawing a frame ------------------------------------------------- */
 
@@ -242,6 +310,10 @@ void g3d_background(uint32_t top, uint32_t bottom);
 
 /* Starts a frame seen through `cam`. */
 void g3d_begin(const G3dCamera *cam);
+/* Starts a frame drawn into `target` (g3d_target_new()) instead of the
+ * screen, never in stereo: a mirror, a security camera, a map. g3d_end()
+ * draws it; the target is then a texture like any other. */
+void g3d_begin_target(G3dTexture *target, const G3dCamera *cam);
 /* `transform` places the mesh in the world; NULL for none. Meshes, models
  * and textures must stay until g3d_end() has returned. */
 void g3d_draw(const G3dMesh *m, const Mat4 *transform);
@@ -261,6 +333,11 @@ void g3d_sprite_part(const G3dTexture *t, int sx, int sy, int sw, int sh,
  * False when the GPU could not (g3d_error() says why); the top screen then
  * holds whatever was there. */
 bool g3d_end(void);
+
+/* A texture to draw into with g3d_begin_target(): width and height powers
+ * of two from 8 to 512, at most 65,536 pixels (256 x 256, 512 x 128...).
+ * Free with g3d_texture_free(). */
+G3dTexture *g3d_target_new(int width, int height);
 
 /* Where a point in the world lands on the top screen, in pixels, for
  * labels and pointers drawn in 2D; false when it is behind the camera. Uses
@@ -296,6 +373,62 @@ void g3d_select_eye(int eye);
 /* The last g3d_end(): draw calls, triangles and the microseconds the GPU
  * took (both eyes). Any pointer may be NULL. */
 void g3d_stats(int *draws, int *triangles, int *gpu_us);
+/* Of those draws, how many were skipped as out of the camera's view. */
+int g3d_culled(void);
+
+/* ---- Collision --------------------------------------------------------
+ * A world of triangles, from meshes, models and boxes, with a grid that
+ * keeps each test to the triangles nearby. Triangles are copied in, so the
+ * meshes can be freed afterwards. Units are the scene's; the tests assume
+ * +Y is up. */
+
+typedef struct G3dWorld G3dWorld;
+
+G3dWorld *g3d_world_new(void);
+void g3d_world_free(G3dWorld *w);
+/* Every triangle of a mesh or model where `transform` puts it (NULL for
+ * none); a model's animated parts in their rest pose. False when out of
+ * memory. */
+bool g3d_world_add_mesh(G3dWorld *w, const G3dMesh *m, const Mat4 *transform);
+bool g3d_world_add_model(G3dWorld *w, const G3dModel *m,
+                         const Mat4 *transform);
+bool g3d_world_add_box(G3dWorld *w, Vec3 min, Vec3 max);
+int g3d_world_triangles(const G3dWorld *w);
+
+typedef struct {
+  float t;      /* 0..1 along the ray */
+  Vec3 point;
+  Vec3 normal;  /* of the triangle hit, facing back along the ray */
+} G3dHit;
+
+/* The first triangle on the line from `from` to `to`; false when it is
+ * clear. `hit` may be NULL. */
+bool g3d_world_ray(G3dWorld *w, Vec3 from, Vec3 to, G3dHit *hit);
+/* The highest floor (a surface within 53 degrees of level) under `at`,
+ * at most `up` above it and `down` below; false when there is none. */
+bool g3d_world_ground(G3dWorld *w, Vec3 at, float up, float down,
+                      float *height);
+/* Moves a sphere out of every triangle it overlaps; true if it touched. */
+bool g3d_world_push_sphere(G3dWorld *w, Vec3 *centre, float radius);
+
+/* A character: an upright capsule that walks, steps up ledges, slides
+ * along walls, falls and lands. Fill it in, then call g3d_body_move()
+ * every frame. */
+typedef struct {
+  Vec3 position;  /* the feet */
+  Vec3 velocity;  /* units a second; set velocity.y to jump */
+  float radius;   /* 0 means 0.3 */
+  float height;   /* 0 means 1.8 */
+  float step;     /* the highest ledge walked up; 0 means 0.3 */
+  float gravity;  /* 0 means 16 units a second a second */
+  bool on_ground; /* set by g3d_body_move() */
+} G3dBody;
+
+/* Moves the body for `seconds`: horizontally towards `walk` (a velocity;
+ * its y is ignored) at `accel` (how quickly it gets there, about 10 on the
+ * ground; 0 means instantly), then down with gravity, against the world. */
+void g3d_body_move(G3dBody *b, G3dWorld *w, Vec3 walk, float accel,
+                   float seconds);
 
 #ifdef __cplusplus
 }

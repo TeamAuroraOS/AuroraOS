@@ -52,14 +52,26 @@ u32 p3d_f32(float f);
 
 /* Setup for drawing into the GPU_P3D_COLOR / GPU_P3D_DEPTH render target. */
 void p3d_target(P3dList *l);
+/* Any render target: `w` x `h` pixels of tiled RGBA8 colour at `color` (a
+ * texture's layout, so it can be drawn into and then sampled) and 24-bit
+ * depth + 8-bit stencil at `depth`, both 8-byte aligned. */
+void p3d_target_at(P3dList *l, u32 color, u32 depth, u32 w, u32 h);
 /* Depth buffering on (nearer wins) or off; colour written either way. */
 void p3d_depth(P3dList *l, int on);
 /* Fixed-function stages: no lighting or textures, the vertex colour out. */
 void p3d_vertex_colour(P3dList *l);
 void p3d_shader(P3dList *l, const P3dShader *s);
+/* Switches to another program in the code p3d_shader() uploaded, starting
+ * at instruction `main` (same outputs). */
+void p3d_entry(P3dList *l, u32 main);
+/* Which triangles are dropped (p3d_depth() sets none): */
+enum { P3D_CULL_NONE = 0, P3D_CULL_FRONT_CCW = 1, P3D_CULL_BACK_CCW = 2 };
+void p3d_cull(P3dList *l, u32 mode);
 /* Two float vec4 inputs per vertex, sent with p3d_vertex(). */
 void p3d_inputs2(P3dList *l);
 void p3d_uniform(P3dList *l, u32 reg, const P3dMtx *m);
+/* One float vector uniform: x, y, z, w. */
+void p3d_uniform_vec(P3dList *l, u32 reg, const float v[4]);
 
 /* Vertex inputs v0..v(n-1), each one of P3D_FMT_* per vertex. They come from
  * buffer 0 (p3d_buffers, p3d_buffer0) or from p3d_vertex_n(). */

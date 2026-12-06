@@ -1,0 +1,50 @@
+; The SDK's lit vertex shader (3D in C apps, sdk/runtime/app_g3d.c): the
+; OS's model.v.pica, plus one directional light and an ambient colour
+; worked out per vertex. app_g3d_shader.h holds it assembled, after
+; model.v.pica's program in the same code block; see that header for how
+; to check it with picasso.
+;
+; Inputs: v0 position, v1 texture coordinate, v2 colour, v3 normal.
+; colour = vertex colour * (ambient + light colour * max(0, n . light)),
+; with n the normal turned into world space and made unit length again.
+;
+; picasso keeps procedure names across the files it assembles together, and
+; model.v.pica already has main, so this one is main_lit, named by .entry.
+.fvec mvp[4]
+.fvec nrm[3]
+.fvec light_dir
+.fvec light_col
+.fvec ambient
+.fvec zero
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+.alias inpos v0
+.alias intc v1
+.alias inclr v2
+.alias innrm v3
+
+.entry main_lit
+
+.proc main_lit
+	dp4 outpos.x, mvp[0], inpos
+	dp4 outpos.y, mvp[1], inpos
+	dp4 outpos.z, mvp[2], inpos
+	dp4 outpos.w, mvp[3], inpos
+	mov outtc0, intc
+	dp3 r0.x, nrm[0], innrm
+	dp3 r0.y, nrm[1], innrm
+	dp3 r0.z, nrm[2], innrm
+	dp3 r0.w, r0, r0
+	rsq r0.w, r0.w
+	mul r0.xyz, r0, r0.w
+	dp3 r1.x, light_dir, r0
+	max r1.x, zero, r1
+	mul r1.xyz, light_col, r1.x
+	add r1.xyz, ambient, r1
+	mul outclr.xyz, r1, inclr
+	mov outclr.w, inclr
+	end
+.end

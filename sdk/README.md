@@ -323,17 +323,17 @@ Everything is declared, with comments, in
 
 | Area | Functions |
 |------|-----------|
-| App | `app_loop`, `app_quit`, `app_fps`, `app_from_home`, `app_path`, `app_dir` |
+| App | `app_loop`, `app_quit`, `app_fps`, `app_delta`, `app_steps`, `app_from_home`, `app_path`, `app_dir` |
 | Screens | `SCREEN_TOP` (400 x 240), `SCREEN_BOTTOM` (320 x 240, touch); `gfx_width`, `gfx_present`, `gfx_framebuffer`, `gfx_mark` |
 | Shapes | `gfx_clear`, `gfx_pixel`, `gfx_get_pixel`, `gfx_rect`, `gfx_rect_blend`, `gfx_rect_outline`, `gfx_round_rect`, `gfx_gradient`, `gfx_line`, `gfx_circle`, `gfx_circle_outline`, `gfx_triangle` |
 | Text | `gfx_text` (8x8), `gfx_text_scaled`, `gfx_print` (any font), `gfx_text_width`, `gfx_line_height`, `gfx_fonts_loaded`; fonts `FONT_MONO`, `FONT_SMALL`, `FONT_REGULAR`, `FONT_BOLD`, `FONT_TITLE` |
 | Images | `gfx_image_load` (PNG with alpha, JPEG, BMP), `gfx_image_load_memory`, `gfx_image_new`, `gfx_image_free`, `gfx_image`, `gfx_image_part` (sprite sheets), `gfx_image_scaled`, `gfx_image_error` |
 | Console | `printf` and stdout/stderr, `con_init`, `con_clear`, `con_color`, `con_move`, `con_cols`, `con_rows`; ANSI `ESC[2J`, `ESC[K`, `ESC[row;colH` and colours |
-| Input | `hid_scan`, `hid_keys_down`, `hid_keys_held`, `hid_keys_up`, `hid_wait`, `hid_touch_held`/`down`/`up`, `hid_touch_x`/`y`, `hid_touch_in`, `hid_cpad`; `KEY_A` ... `KEY_Y`, `KEY_TOUCH`, `KEY_CPAD_*` |
+| Input | `hid_scan`, `hid_keys_down`, `hid_keys_held`, `hid_keys_up`, `hid_wait`, `hid_touch_held`/`down`/`up`, `hid_touch_x`/`y`, `hid_touch_in`, `hid_cpad`, `hid_cstick`, `hid_cstick_present`; `KEY_A` ... `KEY_Y`, `KEY_ZL`, `KEY_ZR`, `KEY_TOUCH`, `KEY_CPAD_*`, `KEY_CSTICK_*` |
 | Sound | `snd_load` (WAV), `snd_play`, `snd_play_volume`, `snd_music`, `snd_music_volume`, `snd_stop_music`, `snd_stop_sounds`, `snd_unload_all`, `snd_available` |
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
-| 3D | `g3d_begin`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_shade`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; glTF models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_free`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
+| 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
 | Maths | `Vec3`, `vec3`, `vec3_add`, `vec3_sub`, `vec3_scale`, `vec3_dot`, `vec3_cross`, `vec3_length`, `vec3_normalize`, `vec3_lerp`; `Mat4`, `mat4_identity`, `mat4_mul`, `mat4_translate`, `mat4_scale`, `mat4_rotate_x`/`y`/`z`, `mat4_rotate`, `mat4_transform`, `mat4_inverse`, `mat4_apply`, `mat4_apply_dir`; `G3D_PI`, `G3D_DEG` |
 | Camera | `cam_allowed`, `cam_start`, `cam_stop`, `cam_ready`, `cam_frame_seq`, `cam_frame_bgr`, `cam_draw`, `cam_save_bmp`, `cam_set_led`; `CAMERA_FRONT`, `CAMERA_BACK` ([The camera](#the-camera)) |
 | Network | `net_available`, `net_connect`, `net_connected`, `net_error`, `net_address`, `net_resolve`, `net_ping`, `net_on_wait`, `net_tcp_exchange`; `http_get`, `http_post`, `http_request`, `http_header`, `http_free`, `http_download`, `http_url_encode`; and BSD sockets ([Sockets](#sockets)) |
@@ -348,6 +348,15 @@ Notes:
   font (`gfx_fonts_loaded()` says which).
 * `hid_cpad()` gives -127..127 on each axis, 0 in a small dead zone;
   `KEY_CPAD_*` act as buttons when the pad is pushed about a third of the way.
+* The New 3DS's C-stick, ZL and ZR come from a chip of their own on the I2C
+  bus, read only once the app calls `hid_cstick()` or `hid_cstick_present()`
+  (call one at the start). `hid_cstick()` gives -127..127 like the circle
+  pad, and `KEY_ZL`, `KEY_ZR` and `KEY_CSTICK_*` join the other buttons. On
+  other models, or if the chip stops answering, they stay 0. This has not
+  been tried on a console yet.
+* `app_delta()` is the time the last frame took, in seconds, for movement
+  that does not depend on the frame rate (`x += speed * app_delta()`);
+  `app_steps()` runs a simulation at a fixed rate instead.
 * Sounds are WAV files, 8 or 16-bit PCM at any rate, mono or stereo (mixed
   down). They play on the core's voices: seven for effects, one for looped
   music. They share a 10 MB pool and stay loaded until `snd_unload_all()`.
@@ -414,37 +423,102 @@ app's own (glTF models are in metres); +Y is up and the camera looks along
 its own -Z, as in OpenGL and glTF.
 
 **Meshes** are triangles: `g3d_mesh_new()` takes vertices (position, texture
-coordinate, colour) and 16-bit indices, and copies them into memory the GPU
-reads. `g3d_mesh_cube()`, `g3d_mesh_box()`, `g3d_mesh_plane()` and
-`g3d_mesh_sphere()` make the usual shapes. A mesh is drawn as often as needed
-with a transform each time (`mat4_transform()` builds one from a position,
-a rotation and a scale). `g3d_mesh_update()` rewrites vertices for meshes that
-change. How a mesh mixes with what is behind it is `g3d_mesh_blend()`: solid,
-cut out by the texture's alpha (leaves, fences), see-through (drawn after the
-solid meshes, far to near) or added on top (glows, fire).
-`g3d_draw_tinted()` colours or fades one draw.
+coordinate, colour and normal) and 16-bit indices, and copies them into
+memory the GPU reads. `g3d_mesh_cube()`, `g3d_mesh_box()`, `g3d_mesh_plane()`
+and `g3d_mesh_sphere()` make the usual shapes. A mesh is drawn as often as
+needed with a transform each time (`mat4_transform()` builds one from a
+position, a rotation and a scale). `g3d_mesh_update()` rewrites vertices for
+meshes that change. How a mesh mixes with what is behind it is
+`g3d_mesh_blend()`: solid, cut out by the texture's alpha (leaves, fences),
+see-through (drawn after the solid meshes, far to near) or added on top
+(glows, fire). `g3d_draw_tinted()` colours or fades one draw.
 
-**Lighting** is baked into vertex colours on the CPU when a mesh is made,
-not worked out by the GPU each frame: `g3d_light()` sets a direction and an
-ambient level for the shapes and models made after it, and `g3d_shade()`
-lights an app's own vertices the same way. Something that turns keeps the
-shading it was made with.
+**Lighting** is worked out by the GPU for every vertex, every frame, by the
+SDK's lit vertex shader: one directional light, like the sun, and an ambient
+colour for the side facing away from it. `g3d_light()` sets the direction
+and how bright the shadowed side is, `g3d_light_color()` the two colours,
+and both can change every frame (a day going by, a flash). A mesh with
+normals is lit (the shapes and models have them); `g3d_mesh_lighting(m,
+false)` draws a mesh in its own colours, as for a sky or a glowing sign.
+`g3d_shade()` still works the same light out on the CPU, for baking it into
+an app's own colours.
+
+**Culling** saves the GPU work twice over. Triangles turned away from the
+camera are skipped (`g3d_mesh_cull()`; on for the shapes and for glTF
+materials that are not double-sided), and a mesh whose bounding sphere is
+outside the camera's view is not sent to the GPU at all; `g3d_culled()`
+says how many draws that skipped.
 
 **Textures** come from PNG (with alpha), JPEG or BMP files
-(`g3d_texture_load()`) or from a `GfxImage` the app drew itself
-(`g3d_texture_from_image()`). Sizes that are powers of two from 8 to 1024
-are used as they are; others are stretched to the next one. Mipmaps are made
-at load, so a texture takes about 5.3 bytes a texel of the heap. Texture
-coordinate (0, 0) is the image's top left. `g3d_texture_smooth(t, false)`
-keeps pixel art sharp.
+(`g3d_texture_load()`), from `.g3t` files `g3dconv.py` made, or from a
+`GfxImage` the app drew itself (`g3d_texture_from_image()`). Sizes that are
+powers of two from 8 to 1024 are used as they are; others are stretched to
+the next one. Mipmaps are made at load, so a texture takes about 5.3 bytes a
+texel of the heap. Texture coordinate (0, 0) is the image's top left.
+`g3d_texture_smooth(t, false)` keeps pixel art sharp.
+
+**Render targets**: `g3d_target_new()` makes a texture the GPU can draw into
+(up to 256 x 256, or 512 x 128), and `g3d_begin_target()` starts a frame
+drawn into it instead of the screen; after `g3d_end()` it is a texture like
+any other, on a mesh (a mirror, a security camera's screen) or as a sprite
+(a map). Several targets can be drawn one after another before the screen's frame.
 
 **Models**: `g3d_model_load()` reads glTF 2.0 files as Blender exports them,
-`.glb` or `.gltf` with its files beside it. The scene is baked into one static
-model: node transforms, base colours, vertex colours, emission, base colour
-textures (PNG or JPEG) and the alpha modes; each part is a mesh that can be
-restyled. Skins and animations are not played by `g3d_`, but cgltf, which
-reads the files, is part of the runtime: `#include <cgltf.h>` gives an app the
-whole file, as the 3D PlayTest uses it for its walking, skinned player.
+`.glb` or `.gltf` with its files beside it: the meshes with their node
+transforms, base colours, vertex colours, emission, base colour textures
+(PNG or JPEG), the alpha modes, the nodes themselves, skins and animation
+clips. Each part is a mesh that can be restyled. Nodes are found by name
+(`g3d_model_node_find()`, `g3d_model_node_matrix()`), so empties placed in
+Blender ("Spawn", "Coin.003") put things in a level.
+
+**`.g3d` files** are the same models made ready on a PC by
+[`g3dconv.py`](g3dconv.py), which follows the console's glTF rules exactly
+and stores the textures already in the GPU's layout, so a model loads without
+JSON, PNG or JPEG decoding: many times faster, and with less memory along
+the way. `g3d_model_load()` takes either, so an app can start with `.glb`
+files and switch later:
+
+```
+py sdk/g3dconv.py level.glb          # level.g3d beside it
+py sdk/g3dconv.py grass.png --sharp  # grass.g3t, for g3d_texture_load()
+py sdk/g3dconv.py assets/            # everything in a folder
+```
+
+It needs Python 3.8 or newer, and Pillow (`py -m pip install pillow`) for
+textures.
+
+**Animation**: a `G3dAnimator` is one posed copy of a model, so many
+characters can share a model. `g3d_animator_play()` starts a clip (found by
+name with `g3d_model_clip_find()`: "walk" finds "Armature|Walk"), fading
+from the last one; `g3d_animator_update(a, app_delta())` moves it on, and
+`g3d_draw_animator()` draws it. Nodes move as their clips say, and skinned
+meshes (up to four bones a vertex, 256 bones a skin) are worked out on the
+CPU in fixed point. `g3d_animator_node_matrix()` says where a bone is now,
+to put a sword in a hand.
+
+**Collision**: a `G3dWorld` holds triangles from meshes, models and boxes,
+with a grid so each test looks only at the triangles nearby.
+`g3d_world_ray()` finds the first triangle on a line (line of sight, a
+camera kept out of walls, shooting), `g3d_world_ground()` the floor under a
+point, and `g3d_world_push_sphere()` moves a sphere out of the walls. A
+`G3dBody` is a character: an upright capsule that `g3d_body_move()` walks
+towards a velocity, steps up ledges, slides along walls, stops under
+ceilings, and lets fall and land; setting `velocity.y` jumps.
+
+```c
+G3dWorld *world = g3d_world_new();
+G3dBody hero = {.position = {0, 0, 0}};
+g3d_world_add_model(world, level, NULL);
+
+while (app_loop()) {
+  int x, y;
+  hid_cpad(&x, &y);
+  if ((hid_keys_down() & KEY_A) && hero.on_ground)
+    hero.velocity.y = 6;
+  g3d_body_move(&hero, world, vec3(x / 40.0f, 0, -y / 40.0f), 10, app_delta());
+  ...
+}
+```
 
 **Sprites**: `g3d_sprite()` and `g3d_sprite_part()` draw a texture, or a part
 of it, in top-screen pixels over the 3D, scaled and faded by the GPU.
@@ -476,7 +550,10 @@ switches on but shows no depth yet, as with the OS's own 3D
 command list for each frame (a few hundred bytes a draw) and works out a
 matrix for each draw in software, since the ARM9 has no floating-point unit.
 Fewer, larger meshes are faster than many small ones: a few hundred draws a
-frame is reasonable, and 3D doubles the work. `g3d_stats()` gives the draws,
+frame is reasonable, and 3D doubles the work. Skinning is CPU work too, roughly
+a microsecond or two a vertex by estimate (not yet timed on a console): a
+character of a few thousand vertices is fine, a crowd of them is not, and an
+animator out of view need not be updated. `g3d_stats()` gives the draws,
 triangles and GPU time of the last frame. A mesh has at most 65,535 vertices.
 Meshes, textures and the command list (128 KB, growing to at most 1 MB) come
 from the `malloc()` heap, as does the right eye's picture (288,000 bytes) once 3D is
@@ -484,10 +561,13 @@ on.
 
 `g3d_` needs the GPU, so it works only in an app started from the Home Menu,
 Files or the Terminal; elsewhere `g3d_init()` returns false and
-`g3d_error()` says why. The `scene3d` example shows most of it, and
-[`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) goes further with the
-OS's 3D code directly (`P3d9.c`): skinning, collision and a third-person
-camera.
+`g3d_error()` says why. The [`scene3d`](examples/scene3d/main.c) example
+shows the drawing side (light, culling, a render target, a model with its
+first clip), and [`walker3d`](examples/walker3d/main.c) the game side: a
+character walking, running and jumping around a level with collision, its
+clips following what it does, and a third-person camera kept out of the
+walls. [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) does the same
+with the OS's 3D code directly (`P3d9.c`), as a test of it.
 
 ## Aurora Menu plugins
 
@@ -606,8 +686,9 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 | [`examples/net`](examples/net/main.c) | the network: joins with a spinner from `net_on_wait()`, fetches a page (A), pings a host (Y), downloads the page into its data folder (X) |
 | [`examples/system_menu`](examples/system_menu/main.c) | checks L + Down + Select while the app uses Down and Select for gameplay |
 | [`examples/sockets`](examples/sockets/main.c) | BSD sockets and `<dirent.h>`: a page over a TCP socket (A), the time from an NTP server over UDP (X), the data folder through `scandir()` (Y) |
-| [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, labels that follow them, stereoscopic 3D; a `model.glb` in its data folder is shown too ([3D](#3d)) |
-| [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) | a third-person 3D test: a skinned player walks around a room model, with collision and a camera that avoids walls; built with its own `build.py` |
+| [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, lit by a light that circles them, labels that follow them, a map drawn into a render target, stereoscopic 3D; a `model.g3d` or `model.glb` in its data folder is shown too, playing its first clip ([3D](#3d)) |
+| [`examples/walker3d`](examples/walker3d/main.c) | a third-person character: walks, runs and jumps around a level with collision, its clips following what it does, with a camera the C-stick turns that stays out of walls; `level` and `player` (`.g3d` or `.glb`) from its data folder replace the built-in boxes |
+| [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) | a third-person 3D test written on the OS's 3D code directly: a skinned player walks around a room model, with collision and a camera that avoids walls; built with its own `build.py` |
 | [`examples/amenu_demo`](examples/amenu_demo/main.c) | an Aurora Menu plugin, not an app (`build --amenu`): a page that switches a status HUD on the top screen (see [`docs/amenu.md`](../docs/amenu.md)) |
 
 ```
@@ -703,13 +784,25 @@ render target, the vertex shader (the OS's `model.v.pica`, kept assembled in
 `runtime/app_g3d_shader.h`), the backdrop, the solid meshes as drawn, the
 see-through ones sorted far to near, then the sprites. `gpu_p3d()` has the
 ARM11 core clear the GPU's render target, run the list and copy the frame into
-the top screen's backbuffer, all before it returns. With the 3D slider up
+the top screen's backbuffer, all before it returns. The shader code block
+holds two programs, the OS's and the lit one (`runtime/g3d_lit.v.pica`); each
+draw picks one with the entry point, and the light's direction and colours
+are uniforms set once a frame. Before a draw is recorded its bounding sphere
+is tested against the camera's six planes. A render target is a texture's
+memory given to the GPU as the colour buffer, with the GPU's usual depth
+buffer; the copy to the screen that `gpu_p3d()` always makes goes to a
+scratch buffer instead (288,000 bytes of the heap, from the first target
+drawn). With the 3D slider up
 (`Stereo9.c` reads it and switches the screen and its parallax barrier), each
 eye gets a list with its own projection, the right eye's frame going to a
 buffer of its own, and `app_present()` shows both eyes and the bottom screen
 at one blank (`GPU_OP_PRESENT_ST`) through a hook `app_g3d.c` sets, so 2D
 apps link none of it. glTF files go through `runtime/app_g3d_gltf.c` and
-cgltf (`runtime/app_cgltf.c`). The 3D code was checked on a PC by
+cgltf (`runtime/app_cgltf.c`) into a common form that `.g3d` files are read
+into as well (`runtime/app_g3d_model.c`), which then builds the model: parts
+that never move are baked into place, and animated ones keep their node or
+their skin, in fixed point, for the animator. Collision is
+`runtime/app_g3d_world.c`. The 3D code was checked on a PC by
 [`tests/g3d`](tests/g3d/README.md), which runs it and rasterises the command
 lists it builds.
 
@@ -725,7 +818,7 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_main.c` | start-up, `app_loop`, HOME, leaving, the crash-screen hook, posts to the ARM11 core, `USER.dat` |
 | `runtime/app_gfx.c` | screens, presents, shapes, text and fonts, images |
 | `runtime/app_console.c` | the console behind stdout and stderr |
-| `runtime/app_hid.c` | buttons, touch (with the user's calibration), the circle pad |
+| `runtime/app_hid.c` | buttons, touch (with the user's calibration), the circle pad, the New 3DS's C-stick, ZL and ZR |
 | `runtime/app_sound.c` | WAV loading and the core's voices |
 | `runtime/app_fs.c` | paths, the file descriptor table, `fs_` functions |
 | `runtime/app_sys.c` | time, the clock, battery, the user's settings, power |
@@ -733,12 +826,16 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_socket.c` | BSD sockets, `poll`, `select`, `fcntl`, `ioctl`, `getaddrinfo` and the address helpers |
 | `runtime/app_dirent.c` | `<dirent.h>` |
 | `include/aurora_3d.h` | the 3D API, included by `aurora_app.h` |
-| `runtime/app_g3d.c`, `runtime/app_g3d.h` | 3D: maths, meshes, shapes, textures, frames, command lists, stereo |
-| `runtime/app_g3d_gltf.c` | glTF models |
-| `runtime/app_g3d_shader.h` | the vertex shader, assembled |
+| `runtime/app_g3d.c`, `runtime/app_g3d.h` | 3D: maths, light, meshes, shapes, textures, render targets, frames, culling, command lists, stereo |
+| `runtime/app_g3d_model.c` | models: nodes, `.g3d` files, baking, skinning, animators |
+| `runtime/app_g3d_gltf.c` | glTF files read into the common model form |
+| `runtime/app_g3d_world.c` | collision: worlds, rays, the ground, bodies |
+| `runtime/app_g3d_shader.h` | the two vertex shaders, assembled |
+| `runtime/g3d_lit.v.pica` | the lit vertex shader's source |
 | `runtime/app_cgltf.c` | cgltf's code and its number parser, for `<cgltf.h>` |
 | `runtime/app_syscalls.c` | newlib's system calls, `assert`, `abort` |
 | `aurcc.py` | the build tool |
+| `g3dconv.py` | turns glTF models and pictures into `.g3d` and `.g3t` files |
 
 ## Video
 
@@ -752,11 +849,14 @@ and `examples/videotest`. The first such build also compiles FFmpeg
 ## Limits
 
 * One screen layer each, 24-bit colour. 3D is on the top screen only, with
-  lighting baked into vertex colours rather than worked out by the GPU, no
-  skinning or animation in `g3d_` (`<cgltf.h>` reads them), and no
-  stereoscopic depth on an Old 3DS yet ([3D](#3d)). The 3D was checked on a
-  PC ([`tests/g3d`](tests/g3d/README.md)) but has not been run on a console
-  yet; the OS code under it has.
+  one directional light (no point lights or shadows), no normal maps or
+  per-pixel lighting, morph targets not played, and no stereoscopic depth on
+  an Old 3DS yet ([3D](#3d)). The 3D was checked on a PC
+  ([`tests/g3d`](tests/g3d/README.md)) but has not been run on a console
+  yet; the OS code under it has. Two details depend on the hardware and
+  are one constant each if a console shows them wrong (the cube's inside
+  showing, an upside-down render target), and the lit shader was assembled
+  by hand; the [test README](tests/g3d/README.md) says how to check each.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD
@@ -764,7 +864,7 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   at a time, UDP datagrams sent up to 524 bytes, no IPv6, no TLS on a socket or `net_tcp_exchange()`
   ([Sockets](#sockets)). The sockets are new: they were run on a PC against
   a model of the core, not yet on a console.
-* The New 3DS's extra buttons (ZL, ZR, C-stick) are not read.
+* The New 3DS's C-stick, ZL and ZR are read, but not yet on a console.
 * One thread; no interrupts.
 * `stdin` is empty; there is no on-screen keyboard API yet.
 * `AURC` apps need this version of the OS; older ones refuse them (build

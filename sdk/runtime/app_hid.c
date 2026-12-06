@@ -1,5 +1,6 @@
 /* Buttons from the HID pad, touch and the circle pad from TouchShared (the
- * ARM11 core samples both), read once per hid_scan(). */
+ * ARM11 core samples both), and on a New 3DS the C-stick and ZL / ZR from
+ * their own chip, read once per hid_scan(). */
 #include "app_internal.h"
 #include "crash.h"
 #include "touch.h"
@@ -19,7 +20,7 @@ extern void os_cache_sync(void);
 #define CPAD_KEY 48
 
 static u32 g_held, g_down, g_up;
-static int g_tx = -1, g_ty = -1, g_cx, g_cy;
+static int g_tx = -1, g_ty = -1, g_cx, g_cy, g_sx, g_sy;
 static int g_touch;            /* 0 not set up yet, 1 usable, -1 not */
 static bool g_touch_ignore = true; /* a touch from before the app started */
 static bool g_lid_resumed;
@@ -116,6 +117,145 @@ static int axis(int v) {
 
 static s16 get16(const u8 *p) { return (s16)(p[0] | (p[1] << 8)); }
 
+/* ---- The New 3DS's C-stick and ZL / ZR ------------------------------------
+ * A microcontroller on the third I2C bus (0x10148000, which nothing else
+ * here uses), device address 0x54, from the 3D PlayTest's cstick.c. It has
+ * no registers: a read returns its report from byte 0 (GBATEK "3DS I2C
+ * New3DS C-Stick and ZL/ZR Buttons"; 3dbrew "I2C Registers", device 17):
+ *
+ *   0     status, 0x80..0x83 (0xFF when it is not answering properly)
+ *   1     buttons: ZL 0x04, ZR 0x02
+ *   2, 3  X and Y, signed, 0 at rest, +X right and +Y up
+ *   5, 6  X and Y at a finer resolution, about -0x7F..0x7F
+ *
+ * Reading past byte 0x1A can hang the chip, so only seven bytes are read.
+ * The chip holds SCL low while it gets ready, which the bus waits for since
+ * I2C_init() (I2C_CNTEX bit 1). Every wait is bounded. */
+
+#define CS_BUS      0x10148000u
+#define CS_READ     0x55u /* 0x54, read */
+#define CS_STOP     0x01u
+#define CS_START    0x02u
+#define CS_ERROR    0x04u
+#define CS_ACK      0x10u
+#define CS_RD       0x20u
+#define CS_ENABLE   0x80u
+#define CS_POLLS    200000u
+#define CS_GIVE_UP  120 /* failed reads in a row: about two seconds */
+
+typedef struct {
+  volatile u8 data;
+  volatile u8 cnt;
+  volatile u16 cntex;
+  volatile u16 scl;
+} CsBus;
+
+/* -2 not asked for yet, -1 asked for, 0 none or given up, 1 reading: the
+ * chip is read only once an app has asked for it, so apps that do not use
+ * it do not wait on its bus. */
+static int g_cs = -2;
+static int g_cs_misses;
+
+static bool cs_idle(CsBus *b) {
+  for (u32 i = 0; i < CS_POLLS; i++)
+    if (!(b->cnt & CS_ENABLE))
+      return true;
+  return false;
+}
+
+static bool cs_report(u8 *out, int n) {
+  CsBus *b = (CsBus *)CS_BUS;
+  if (!cs_idle(b))
+    return false;
+  b->data = CS_READ;
+  b->cnt = CS_ENABLE | CS_START;
+  if (!cs_idle(b))
+    return false;
+  if (!(b->cnt & CS_ACK)) {
+    b->cnt = CS_ENABLE | CS_ERROR | CS_STOP;
+    cs_idle(b);
+    return false;
+  }
+  /* Each byte but the last is acknowledged, asking for the next. */
+  for (int i = 0; i < n; i++) {
+    b->cnt = CS_ENABLE | CS_RD | (i + 1 < n ? CS_ACK : CS_STOP);
+    if (!cs_idle(b))
+      return false;
+    out[i] = b->data;
+  }
+  return true;
+}
+
+static int cs_axis(int v, int dead, int full) {
+  int a = v < 0 ? -v : v;
+  if (a <= dead)
+    return 0;
+  a = (a - dead) * 127 / (full - dead);
+  if (a > 127)
+    a = 127;
+  return v < 0 ? -a : a;
+}
+
+/* The finer bytes unless only the plain ones moved. */
+static int cs_pick(int fine, int plain) {
+  int a = cs_axis(fine, 10, 96), b = cs_axis(plain, 3, 24);
+  int ma = a < 0 ? -a : a, mb = b < 0 ? -b : b;
+  return ma >= mb ? a : b;
+}
+
+/* KEY_ZL, KEY_ZR and the KEY_CSTICK_* bits now held. */
+static u32 cs_read(void) {
+  u8 r[7];
+  u32 keys = 0;
+  if (g_cs == -1)
+    g_cs = sys_is_new3ds() ? 1 : 0;
+  if (g_cs <= 0)
+    return 0;
+  if (!cs_report(r, 7) || r[0] == 0xFF || (r[0] & 0xFCu) != 0x80u) {
+    g_sx = g_sy = 0;
+    if (++g_cs_misses >= CS_GIVE_UP)
+      g_cs = 0; /* a chip that holds the bus would cost every frame a wait */
+    return 0;
+  }
+  g_cs_misses = 0;
+  g_sx = cs_pick((s8)r[5], (s8)r[2]);
+  g_sy = cs_pick((s8)r[6], (s8)r[3]);
+  if (r[1] & 0x04u)
+    keys |= KEY_ZL;
+  if (r[1] & 0x02u)
+    keys |= KEY_ZR;
+  if (g_sx >= CPAD_KEY)
+    keys |= KEY_CSTICK_RIGHT;
+  if (g_sx <= -CPAD_KEY)
+    keys |= KEY_CSTICK_LEFT;
+  if (g_sy >= CPAD_KEY)
+    keys |= KEY_CSTICK_UP;
+  if (g_sy <= -CPAD_KEY)
+    keys |= KEY_CSTICK_DOWN;
+  return keys;
+}
+
+static void cs_want(void) {
+  if (g_cs == -2) {
+    g_cs = -1;
+    if (app_core())
+      g_held |= cs_read(); /* held as it starts: not a new press */
+  }
+}
+
+void hid_cstick(int *x, int *y) {
+  cs_want();
+  if (x)
+    *x = g_sx;
+  if (y)
+    *y = g_sy;
+}
+
+bool hid_cstick_present(void) {
+  cs_want();
+  return g_cs > 0 && g_cs_misses == 0;
+}
+
 /* The OS's calibration was in the image this app replaced, so it comes back
  * from USER.dat. */
 static void touch_setup(void) {
@@ -165,6 +305,7 @@ void hid_scan(void) {
       cur |= KEY_CPAD_UP;
     if (g_cy <= -CPAD_KEY)
       cur |= KEY_CPAD_DOWN;
+    cur |= cs_read();
   }
   if (g_lid_resumed) {
     /* What is held as the lid opens is not a new press. */

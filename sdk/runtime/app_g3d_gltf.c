@@ -1,9 +1,18 @@
-/* glTF 2.0 models for g3d_model_load() (aurora_3d.h), read with cgltf
- * (lib/cgltf, built by app_cgltf.c). The scene is baked once: every mesh
- * node's triangles in the model's space, colours lit by g3d_light() and
- * turned from glTF's linear colour into sRGB, one G3dMesh per primitive, and
- * one G3dTexture per image a base colour texture uses. Like the 3D PlayTest's
- * room loader (sdk/examples/3D-PlayTest/scene.c) and the OS's own Glb.c. */
+/* glTF 2.0 for g3d_model_load() (aurora_3d.h), read with cgltf (lib/cgltf,
+ * built by app_cgltf.c) into the loaders' common form (G3dSrc), which
+ * app_g3d_model.c builds a model from. sdk/g3dconv.py does the same on a PC
+ * and writes it to a .g3d file; the two follow the same rules:
+ *
+ * - every node, with its rest pose (a matrix split into move, turn and
+ *   scale), and every node of the scene with a mesh gives one part per
+ *   triangle primitive (strips and fans unrolled, broken triangles dropped),
+ *   in the node's own space;
+ * - normals from the file, or each vertex's faces' when it has none;
+ * - colour: base colour factor x vertex colour + emission, to sRGB; alpha
+ *   the factor's and the vertex's;
+ * - texture coordinates of the base colour texture's set, t = 1 - v;
+ * - up to four joints a vertex, weights rounded to add up to 255;
+ * - animation channels moving a node's translation, rotation or scale. */
 #include "app_g3d.h"
 
 #include "cgltf.h"
@@ -13,39 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- Colour ------------------------------------------------------------- */
-
-static float srgb_tab[257];
-static bool srgb_ready;
-
-/* Linear 0..1 to sRGB 0..1. */
-static float srgb(float l) {
-  float f;
-  int i;
-  if (!srgb_ready) {
-    for (i = 0; i <= 256; i++) {
-      float x = (float)i / 256.0f;
-      srgb_tab[i] = x <= 0.0031308f ? 12.92f * x
-                                    : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f;
-    }
-    srgb_ready = true;
-  }
-  if (l <= 0.0f)
-    return 0.0f;
-  if (l >= 1.0f)
-    return 1.0f;
-  f = l * 256.0f;
-  i = (int)f;
-  f -= (float)i;
-  return srgb_tab[i] + (srgb_tab[i + 1] - srgb_tab[i]) * f;
-}
-
-/* ---- Reading ------------------------------------------------------------ */
-
 static const char *result_text(cgltf_result r) {
   switch (r) {
     case cgltf_result_data_too_short: return "the model file is cut short";
-    case cgltf_result_unknown_format: return "not a glTF or .glb file";
+    case cgltf_result_unknown_format: return "not a glTF, .glb or .g3d file";
     case cgltf_result_invalid_json:   return "the model's JSON is broken";
     case cgltf_result_invalid_gltf:   return "the model breaks the glTF rules";
     case cgltf_result_file_not_found: return "a file the model needs is missing";
@@ -124,20 +104,92 @@ static bool in_scene(const cgltf_data *d, const cgltf_node *n) {
   return false;
 }
 
-static Vec3 read3(const cgltf_accessor *a, cgltf_size i, Vec3 dflt) {
-  float f[4] = {dflt.x, dflt.y, dflt.z, 0.0f};
-  if (a)
-    cgltf_accessor_read_float(a, i, f, 4);
-  return vec3(f[0], f[1], f[2]);
+/* glTF's column-major 4x4 as a Mat4. */
+static Mat4 from_gltf(const float m[16]) {
+  Mat4 o;
+  for (int r = 0; r < 4; r++)
+    for (int c = 0; c < 4; c++)
+      o.m[r][c] = m[c * 4 + r];
+  return o;
+}
+
+/* A node's rest pose; a matrix is split into move, turn and scale (no
+ * shear), a mirroring one by a negative x scale. */
+static void node_rest(const cgltf_node *n, G3dNode *o) {
+  o->t = vec3(0, 0, 0);
+  o->s = vec3(1, 1, 1);
+  o->r[0] = o->r[1] = o->r[2] = 0.0f;
+  o->r[3] = 1.0f;
+  if (n->has_matrix) {
+    Mat4 m = from_gltf(n->matrix);
+    float sx = vec3_length(vec3(m.m[0][0], m.m[1][0], m.m[2][0]));
+    float sy = vec3_length(vec3(m.m[0][1], m.m[1][1], m.m[2][1]));
+    float sz = vec3_length(vec3(m.m[0][2], m.m[1][2], m.m[2][2]));
+    float a[3][3], tr, *q = o->r;
+    float det = m.m[0][0] * (m.m[1][1] * m.m[2][2] - m.m[1][2] * m.m[2][1]) -
+                m.m[0][1] * (m.m[1][0] * m.m[2][2] - m.m[1][2] * m.m[2][0]) +
+                m.m[0][2] * (m.m[1][0] * m.m[2][1] - m.m[1][1] * m.m[2][0]);
+    if (det < 0.0f)
+      sx = -sx;
+    o->t = vec3(m.m[0][3], m.m[1][3], m.m[2][3]);
+    o->s = vec3(sx, sy, sz);
+    for (int r = 0; r < 3; r++) {
+      a[r][0] = sx != 0.0f ? m.m[r][0] / sx : 0.0f;
+      a[r][1] = sy != 0.0f ? m.m[r][1] / sy : 0.0f;
+      a[r][2] = sz != 0.0f ? m.m[r][2] / sz : 0.0f;
+    }
+    /* Shepperd's method. */
+    tr = a[0][0] + a[1][1] + a[2][2];
+    if (tr > 0.0f) {
+      float k = 0.5f / sqrtf(tr + 1.0f);
+      q[3] = 0.25f / k;
+      q[0] = (a[2][1] - a[1][2]) * k;
+      q[1] = (a[0][2] - a[2][0]) * k;
+      q[2] = (a[1][0] - a[0][1]) * k;
+    } else if (a[0][0] > a[1][1] && a[0][0] > a[2][2]) {
+      float k = 2.0f * sqrtf(1.0f + a[0][0] - a[1][1] - a[2][2]);
+      q[3] = (a[2][1] - a[1][2]) / k;
+      q[0] = 0.25f * k;
+      q[1] = (a[0][1] + a[1][0]) / k;
+      q[2] = (a[0][2] + a[2][0]) / k;
+    } else if (a[1][1] > a[2][2]) {
+      float k = 2.0f * sqrtf(1.0f + a[1][1] - a[0][0] - a[2][2]);
+      q[3] = (a[0][2] - a[2][0]) / k;
+      q[0] = (a[0][1] + a[1][0]) / k;
+      q[1] = 0.25f * k;
+      q[2] = (a[1][2] + a[2][1]) / k;
+    } else {
+      float k = 2.0f * sqrtf(1.0f + a[2][2] - a[0][0] - a[1][1]);
+      q[3] = (a[1][0] - a[0][1]) / k;
+      q[0] = (a[0][2] + a[2][0]) / k;
+      q[1] = (a[1][2] + a[2][1]) / k;
+      q[2] = 0.25f * k;
+    }
+    return;
+  }
+  if (n->has_translation)
+    o->t = vec3(n->translation[0], n->translation[1], n->translation[2]);
+  if (n->has_scale)
+    o->s = vec3(n->scale[0], n->scale[1], n->scale[2]);
+  if (n->has_rotation) {
+    float l = 0.0f;
+    for (int i = 0; i < 4; i++)
+      l += n->rotation[i] * n->rotation[i];
+    l = l > 1e-12f ? 1.0f / sqrtf(l) : 0.0f;
+    for (int i = 0; i < 4; i++)
+      o->r[i] = n->rotation[i] * l;
+    if (l == 0.0f)
+      o->r[3] = 1.0f;
+  }
 }
 
 /* ---- Textures ------------------------------------------------------------ */
 
 typedef struct {
-  G3dModel *model;
   const cgltf_data *data;
-  const char *dir; /* the model file's folder, "" for one in memory */
-  G3dTexture **by_image; /* one per glTF image, made when first used */
+  const char *dir; /* the model file's folder, NULL for one in memory */
+  int *by_image;   /* the texture made from each image, or -1 */
+  G3dSrc *src;
 } Ctx;
 
 /* The bytes of an image: in a buffer view (.glb), a data: URI, or a file
@@ -177,7 +229,9 @@ static const u8 *image_bytes(Ctx *c, const cgltf_image *im, size_t *len,
   return NULL;
 }
 
-static const G3dTexture *texture(Ctx *c, const cgltf_texture_view *tv) {
+/* The index in src->tex of the texture for `tv`, made the first time an
+ * image is used; -1 when it cannot be (the part keeps its colours). */
+static int texture(Ctx *c, const cgltf_texture_view *tv) {
   const cgltf_texture *tx = tv->texture;
   const cgltf_image *im = tx ? tx->image : NULL;
   size_t idx, len = 0;
@@ -187,19 +241,20 @@ static const G3dTexture *texture(Ctx *c, const cgltf_texture_view *tv) {
   G3dTexture *t;
 
   if (!im)
-    return NULL;
+    return -1;
   idx = (size_t)(im - c->data->images);
-  if (c->by_image[idx])
+  if (c->by_image[idx] != -2)
     return c->by_image[idx];
+  c->by_image[idx] = -1;
   bytes = image_bytes(c, im, &len, &owned);
   img = bytes ? gfx_image_load_memory(bytes, len) : NULL;
   free(owned);
   if (!img)
-    return NULL; /* drawn with its colours alone */
+    return -1;
   t = g3d_texture_from_image(img);
   gfx_image_free(img);
   if (!t)
-    return NULL;
+    return -1;
   if (tx->sampler) {
     /* GL_CLAMP_TO_EDGE stretches the edge; repeat and mirrored repeat (not
      * offered: it repeats) the default. GL_NEAREST: sharp pixels. */
@@ -207,185 +262,296 @@ static const G3dTexture *texture(Ctx *c, const cgltf_texture_view *tv) {
     t->wrap_t = tx->sampler->wrap_t == 33071 ? G3D_WRAP_CLAMP : G3D_WRAP_REPEAT;
     t->smooth = tx->sampler->mag_filter != 9728;
   }
-  c->by_image[idx] = t;
-  c->model->tex[c->model->ntex++] = t;
-  return t;
+  c->src->tex[c->src->ntex] = t;
+  c->by_image[idx] = c->src->ntex++;
+  return c->by_image[idx];
 }
 
-/* ---- Meshes -------------------------------------------------------------- */
+/* ---- Parts --------------------------------------------------------------- */
 
-typedef struct {
-  float rgba[4]; /* linear */
-  float emissive[3];
-  bool unlit;
-  u8 blend, cutoff;
-  const cgltf_texture_view *tex;
-} Mat;
+static Vec3 read3(const cgltf_accessor *a, cgltf_size i, Vec3 dflt) {
+  float f[4] = {dflt.x, dflt.y, dflt.z, 0.0f};
+  if (a)
+    cgltf_accessor_read_float(a, i, f, 4);
+  return vec3(f[0], f[1], f[2]);
+}
 
-static void material(const cgltf_material *m, Mat *o) {
-  o->rgba[0] = o->rgba[1] = o->rgba[2] = 0.8f;
-  o->rgba[3] = 1.0f;
-  o->emissive[0] = o->emissive[1] = o->emissive[2] = 0.0f;
-  o->unlit = false;
-  o->blend = G3D_OPAQUE;
-  o->cutoff = 128;
-  o->tex = NULL;
-  if (!m)
+/* Up to four influences, weights rounded to add up to 255 (as the 3D
+ * PlayTest's player.c). */
+static void weights(u8 *jw, const cgltf_accessor *ja, const cgltf_accessor *wa,
+                    cgltf_size i, cgltf_size njoints) {
+  cgltf_uint j[4] = {0, 0, 0, 0};
+  float w[4] = {0, 0, 0, 0}, sum = 0.0f;
+  int q[4], qs = 0, big = 0;
+
+  memset(jw, 0, 8);
+  jw[4] = 255;
+  if (!ja || !wa)
     return;
-  if (m->has_pbr_metallic_roughness) {
-    for (int i = 0; i < 4; i++)
-      o->rgba[i] = m->pbr_metallic_roughness.base_color_factor[i];
-    if (m->pbr_metallic_roughness.base_color_texture.texture)
-      o->tex = &m->pbr_metallic_roughness.base_color_texture;
+  cgltf_accessor_read_uint(ja, i, j, 4);
+  cgltf_accessor_read_float(wa, i, w, 4);
+  for (int k = 0; k < 4; k++) {
+    if (j[k] >= njoints || !(w[k] > 0.0f))
+      w[k] = 0.0f;
+    sum += w[k];
   }
-  for (int i = 0; i < 3; i++)
-    o->emissive[i] =
-        m->emissive_factor[i] *
-        (m->has_emissive_strength ? m->emissive_strength.emissive_strength
-                                  : 1.0f);
-  o->unlit = m->unlit != 0;
-  if (m->alpha_mode == cgltf_alpha_mode_blend) {
-    o->blend = G3D_ALPHA;
-  } else if (m->alpha_mode == cgltf_alpha_mode_mask) {
-    float c = m->alpha_cutoff * 255.0f + 0.5f;
-    o->blend = G3D_CUTOUT;
-    o->cutoff = (u8)(c < 1.0f ? 1.0f : c > 255.0f ? 255.0f : c);
+  if (!(sum > 1e-6f))
+    return;
+  for (int k = 0; k < 4; k++) {
+    q[k] = (int)(w[k] / sum * 255.0f + 0.5f);
+    qs += q[k];
+    if (q[k] > q[big])
+      big = k;
+  }
+  q[big] += 255 - qs;
+  for (int k = 0; k < 4; k++) {
+    jw[k] = (u8)(q[k] ? j[k] : 0);
+    jw[4 + k] = (u8)q[k];
   }
 }
 
-/* The upper 3x3's inverse transpose, for normals. */
-static void normal_matrix(float nm[3][3], const float m[16]) {
-  /* glTF matrices are column-major: m[c * 4 + r]. */
-#define A(r, c) m[(c) * 4 + (r)]
-  float c00 = A(1, 1) * A(2, 2) - A(1, 2) * A(2, 1);
-  float c01 = A(1, 2) * A(2, 0) - A(1, 0) * A(2, 2);
-  float c02 = A(1, 0) * A(2, 1) - A(1, 1) * A(2, 0);
-  float c10 = A(0, 2) * A(2, 1) - A(0, 1) * A(2, 2);
-  float c11 = A(0, 0) * A(2, 2) - A(0, 2) * A(2, 0);
-  float c12 = A(0, 1) * A(2, 0) - A(0, 0) * A(2, 1);
-  float c20 = A(0, 1) * A(1, 2) - A(0, 2) * A(1, 1);
-  float c21 = A(0, 2) * A(1, 0) - A(0, 0) * A(1, 2);
-  float c22 = A(0, 0) * A(1, 1) - A(0, 1) * A(1, 0);
-  float det = A(0, 0) * c00 + A(0, 1) * c01 + A(0, 2) * c02;
-#undef A
-  float k = fabsf(det) > 1e-20f ? 1.0f / det : 1.0f;
-  /* The cofactor matrix over the determinant is the inverse transpose. */
-  nm[0][0] = c00 * k, nm[0][1] = c01 * k, nm[0][2] = c02 * k;
-  nm[1][0] = c10 * k, nm[1][1] = c11 * k, nm[1][2] = c12 * k;
-  nm[2][0] = c20 * k, nm[2][1] = c21 * k, nm[2][2] = c22 * k;
-}
-
-static Vec3 xform_point(const float m[16], Vec3 p) {
-  return vec3(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
-              m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
-              m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]);
-}
-
-static void grow(G3dModel *md, Vec3 p) {
-  md->lo = vec3(fminf(md->lo.x, p.x), fminf(md->lo.y, p.y), fminf(md->lo.z, p.z));
-  md->hi = vec3(fmaxf(md->hi.x, p.x), fmaxf(md->hi.y, p.y), fmaxf(md->hi.z, p.z));
-}
-
-static bool primitive(Ctx *c, const cgltf_primitive *pr, const float wm[16]) {
+static bool part(Ctx *c, const cgltf_node *n, const cgltf_primitive *pr,
+                 G3dSrcPart *o) {
+  const cgltf_data *d = c->data;
   const cgltf_accessor *pos = attr(pr, cgltf_attribute_type_position, 0);
   const cgltf_accessor *nrm = attr(pr, cgltf_attribute_type_normal, 0);
   const cgltf_accessor *col = attr(pr, cgltf_attribute_type_color, 0);
-  const cgltf_accessor *uv;
-  G3dModel *md = c->model;
-  G3dMesh *m = &md->mesh[md->nmesh];
+  const cgltf_material *mt = pr->material;
+  const cgltf_texture_view *tv = NULL;
+  const cgltf_accessor *uv, *ja = NULL, *wa = NULL;
+  float base[4] = {0.8f, 0.8f, 0.8f, 1.0f}, emis[3] = {0, 0, 0};
   u32 nv = (u32)pos->count, nt, *tri;
-  float nm[3][3];
-  Vec3 *fn = NULL;
-  Mat mt;
 
+  memset(o, 0, sizeof(*o));
   tri = triangles(pr, nv, &nt);
   if (!tri)
-    return true; /* nothing to draw: skipped */
-  material(pr->material, &mt);
-  uv = attr(pr, cgltf_attribute_type_texcoord, mt.tex ? mt.tex->texcoord : 0);
-  if (!g3d_mesh_init(m, nv, nt * 3u)) {
+    return true; /* nothing to draw: left out */
+  o->node = (int)(n - d->nodes);
+  o->skin = n->skin ? (int)(n->skin - d->skins) : -1;
+  o->tex = -1;
+  o->blend = G3D_OPAQUE;
+  o->cutoff = 128;
+  if (mt) {
+    if (mt->has_pbr_metallic_roughness) {
+      memcpy(base, mt->pbr_metallic_roughness.base_color_factor, sizeof(base));
+      if (mt->pbr_metallic_roughness.base_color_texture.texture)
+        tv = &mt->pbr_metallic_roughness.base_color_texture;
+    }
+    for (int i = 0; i < 3; i++)
+      emis[i] = mt->emissive_factor[i] *
+                (mt->has_emissive_strength
+                     ? mt->emissive_strength.emissive_strength
+                     : 1.0f);
+    o->unlit = mt->unlit != 0;
+    o->double_sided = mt->double_sided != 0;
+    if (mt->alpha_mode == cgltf_alpha_mode_blend) {
+      o->blend = G3D_ALPHA;
+    } else if (mt->alpha_mode == cgltf_alpha_mode_mask) {
+      float k = mt->alpha_cutoff * 255.0f + 0.5f;
+      o->blend = G3D_CUTOUT;
+      o->cutoff = (u8)(k < 1.0f ? 1.0f : k > 255.0f ? 255.0f : k);
+    }
+  }
+  /* Emission glows whatever the light: such a part is drawn unlit. */
+  if (emis[0] > 0.01f || emis[1] > 0.01f || emis[2] > 0.01f)
+    o->unlit = true;
+  uv = attr(pr, cgltf_attribute_type_texcoord, tv ? tv->texcoord : 0);
+  if (tv && uv)
+    o->tex = texture(c, tv);
+  if (o->skin >= 0) {
+    ja = attr(pr, cgltf_attribute_type_joints, 0);
+    wa = attr(pr, cgltf_attribute_type_weights, 0);
+  }
+
+  o->nv = nv;
+  o->ni = nt * 3u;
+  o->pos = malloc(nv * 12u);
+  o->nrm = calloc(nv, 12u);
+  o->uv = malloc(nv * 8u);
+  o->col = malloc(nv * 16u);
+  o->idx = malloc(o->ni * 2u);
+  if (o->skin >= 0)
+    o->jw = malloc(nv * 8u);
+  if (!o->pos || !o->nrm || !o->uv || !o->col || !o->idx ||
+      (o->skin >= 0 && !o->jw)) {
     free(tri);
+    g3d_fail("out of memory");
     return false;
   }
-  m->in_model = true;
-  m->blend = mt.blend;
-  m->cutoff = mt.cutoff;
-  if (mt.tex && uv)
-    m->tex = texture(c, mt.tex);
-
-  normal_matrix(nm, wm);
-  if (!nrm && (fn = calloc(nv, sizeof(Vec3))) != NULL)
-    for (u32 t = 0; t < nt; t++) {
-      Vec3 a = xform_point(wm, read3(pos, tri[t * 3], vec3(0, 0, 0)));
-      Vec3 b = xform_point(wm, read3(pos, tri[t * 3 + 1], vec3(0, 0, 0)));
-      Vec3 cc = xform_point(wm, read3(pos, tri[t * 3 + 2], vec3(0, 0, 0)));
-      Vec3 f = vec3_cross(vec3_sub(b, a), vec3_sub(cc, a));
-      for (int k = 0; k < 3; k++)
-        fn[tri[t * 3 + k]] = vec3_add(fn[tri[t * 3 + k]], f);
-    }
 
   for (u32 i = 0; i < nv; i++) {
-    G3dGpuVtx *o = &m->vtx[i];
-    Vec3 p = xform_point(wm, read3(pos, i, vec3(0, 0, 0))), n = vec3(0, 1, 0);
-    float vc[4] = {1.0f, 1.0f, 1.0f, 1.0f}, l, t[2] = {0.0f, 0.0f};
+    Vec3 p = read3(pos, i, vec3(0, 0, 0));
+    float vc[4] = {1.0f, 1.0f, 1.0f, 1.0f}, t[2] = {0.0f, 0.0f};
+    o->pos[i * 3] = p.x;
+    o->pos[i * 3 + 1] = p.y;
+    o->pos[i * 3 + 2] = p.z;
     if (nrm) {
-      Vec3 a = read3(nrm, i, vec3(0, 1, 0));
-      n = vec3(nm[0][0] * a.x + nm[0][1] * a.y + nm[0][2] * a.z,
-               nm[1][0] * a.x + nm[1][1] * a.y + nm[1][2] * a.z,
-               nm[2][0] * a.x + nm[2][1] * a.y + nm[2][2] * a.z);
-    } else if (fn) {
-      n = fn[i];
+      Vec3 a = vec3_normalize(read3(nrm, i, vec3(0, 1, 0)));
+      o->nrm[i * 3] = a.x;
+      o->nrm[i * 3 + 1] = a.y;
+      o->nrm[i * 3 + 2] = a.z;
     }
-    n = vec3_normalize(n);
     if (col)
       cgltf_accessor_read_float(col, i, vc, cgltf_num_components(col->type));
-    l = mt.unlit ? 1.0f : g3d_light_level(n);
     if (uv)
       cgltf_accessor_read_float(uv, i, t, 2);
-    o->pos[0] = p.x;
-    o->pos[1] = p.y;
-    o->pos[2] = p.z;
-    o->pos[3] = 1.0f;
-    o->uv[0] = t[0];
-    o->uv[1] = 1.0f - t[1];
+    o->uv[i * 2] = t[0];
+    o->uv[i * 2 + 1] = 1.0f - t[1];
     for (int k = 0; k < 3; k++)
-      o->col[k] = srgb(mt.rgba[k] * vc[k] * l + mt.emissive[k]);
-    o->col[3] = mt.rgba[3] * vc[3];
-    grow(md, p);
+      o->col[i * 4 + k] = g3d_srgb(base[k] * vc[k] + emis[k]);
+    o->col[i * 4 + 3] = base[3] * vc[3];
+    if (o->skin >= 0)
+      weights(&o->jw[i * 8u], ja, wa, i, n->skin->joints_count);
   }
-  for (u32 k = 0; k < nt * 3u; k++)
-    m->idx[k] = (u16)tri[k];
-  g3d_mesh_done(m);
-  md->triangles += (int)nt;
-  md->nmesh++;
+  if (!nrm) {
+    /* Each vertex: the sum of its faces' normals, weighted by area. */
+    for (u32 k = 0; k < nt; k++) {
+      const float *a = &o->pos[tri[k * 3] * 3], *b = &o->pos[tri[k * 3 + 1] * 3],
+                  *cc = &o->pos[tri[k * 3 + 2] * 3];
+      Vec3 f = vec3_cross(vec3(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+                          vec3(cc[0] - a[0], cc[1] - a[1], cc[2] - a[2]));
+      for (int j = 0; j < 3; j++) {
+        float *nn = &o->nrm[tri[k * 3 + j] * 3];
+        nn[0] += f.x;
+        nn[1] += f.y;
+        nn[2] += f.z;
+      }
+    }
+    for (u32 i = 0; i < nv; i++) {
+      Vec3 a = vec3_normalize(vec3(o->nrm[i * 3], o->nrm[i * 3 + 1],
+                                   o->nrm[i * 3 + 2]));
+      o->nrm[i * 3] = a.x;
+      o->nrm[i * 3 + 1] = a.y;
+      o->nrm[i * 3 + 2] = a.z;
+    }
+  }
+  for (u32 k = 0; k < o->ni; k++)
+    o->idx[k] = (u16)tri[k];
   free(tri);
-  free(fn);
   return true;
 }
 
-void g3d_model_free(G3dModel *m) {
-  if (!m)
-    return;
-  for (int i = 0; i < m->nmesh; i++)
-    g3d_mesh_release(&m->mesh[i]);
-  for (int i = 0; i < m->ntex; i++)
-    g3d_texture_free(m->tex[i]);
-  free(m->mesh);
-  free(m->tex);
-  free(m);
+/* ---- Skins and clips ----------------------------------------------------- */
+
+static bool skins(const cgltf_data *d, G3dSrc *s) {
+  s->skin = calloc(d->skins_count ? d->skins_count : 1u, sizeof(G3dSkin));
+  if (!s->skin) {
+    g3d_fail("out of memory");
+    return false;
+  }
+  for (cgltf_size i = 0; i < d->skins_count; i++) {
+    const cgltf_skin *sk = &d->skins[i];
+    G3dSkin *o = &s->skin[i];
+    cgltf_size n = sk->joints_count;
+    s->nskin++;
+    if (!n || n > 256u) {
+      g3d_fail(n ? "a skin has more than 256 joints" : "a skin has no joints");
+      return false;
+    }
+    o->njoints = (int)n;
+    o->joint = malloc(n * sizeof(int));
+    o->ibm = malloc(n * sizeof(Mat4));
+    if (!o->joint || !o->ibm) {
+      g3d_fail("out of memory");
+      return false;
+    }
+    for (cgltf_size j = 0; j < n; j++) {
+      float m[16];
+      o->joint[j] = (int)(sk->joints[j] - d->nodes);
+      o->ibm[j] = mat4_identity();
+      if (sk->inverse_bind_matrices &&
+          cgltf_accessor_read_float(sk->inverse_bind_matrices, j, m, 16))
+        o->ibm[j] = from_gltf(m);
+    }
+  }
+  return true;
 }
 
-/* `path` is the .gltf's own path for its other files, NULL for memory. */
-static G3dModel *load(const void *bytes, size_t size, const char *path) {
+static bool chan(G3dChan *o, const cgltf_animation_channel *ch,
+                 const cgltf_data *d) {
+  const cgltf_animation_sampler *sm = ch->sampler;
+  size_t comps, per, need;
+
+  if (!ch->target_node || !sm || !sm->input || !sm->output ||
+      !sm->input->count)
+    return false;
+  if (ch->target_path == cgltf_animation_path_type_translation)
+    o->path = G3D_PATH_T;
+  else if (ch->target_path == cgltf_animation_path_type_rotation)
+    o->path = G3D_PATH_R;
+  else if (ch->target_path == cgltf_animation_path_type_scale)
+    o->path = G3D_PATH_S;
+  else
+    return false; /* morph target weights are not played */
+  comps = o->path == G3D_PATH_R ? 4 : 3;
+  o->interp = sm->interpolation == cgltf_interpolation_type_step
+                  ? G3D_INTERP_STEP
+              : sm->interpolation == cgltf_interpolation_type_cubic_spline
+                  ? G3D_INTERP_CUBIC
+                  : G3D_INTERP_LINEAR;
+  per = o->interp == G3D_INTERP_CUBIC ? 3 : 1;
+  o->nkeys = (u32)sm->input->count;
+  need = (size_t)o->nkeys * comps * per;
+  if (cgltf_num_components(sm->output->type) != comps ||
+      sm->output->count * comps != need)
+    return false;
+  o->node = (int)(ch->target_node - d->nodes);
+  o->time = malloc(o->nkeys * sizeof(float));
+  o->val = malloc(need * sizeof(float));
+  if (!o->time || !o->val) {
+    free(o->time);
+    free(o->val);
+    o->time = o->val = NULL;
+    return false;
+  }
+  cgltf_accessor_unpack_floats(sm->input, o->time, o->nkeys);
+  cgltf_accessor_unpack_floats(sm->output, o->val, need);
+  return true;
+}
+
+static bool clips(const cgltf_data *d, G3dSrc *s) {
+  s->clip = calloc(d->animations_count ? d->animations_count : 1u,
+                   sizeof(G3dClip));
+  if (!s->clip)
+    return false;
+  for (cgltf_size a = 0; a < d->animations_count; a++) {
+    const cgltf_animation *an = &d->animations[a];
+    G3dClip *c = &s->clip[s->nclip];
+    c->chan = calloc(an->channels_count ? an->channels_count : 1u,
+                     sizeof(G3dChan));
+    if (!c->chan)
+      return false;
+    snprintf(c->name, sizeof(c->name), "%s",
+             an->name ? an->name : "clip");
+    for (cgltf_size k = 0; k < an->channels_count; k++)
+      if (chan(&c->chan[c->nchan], &an->channels[k], d)) {
+        G3dChan *o = &c->chan[c->nchan++];
+        if (o->time[o->nkeys - 1] > c->length)
+          c->length = o->time[o->nkeys - 1];
+      }
+    if (!c->nchan) {
+      free(c->chan);
+      memset(c, 0, sizeof(*c));
+      continue;
+    }
+    s->nclip++;
+  }
+  return true;
+}
+
+/* ---- The file ------------------------------------------------------------ */
+
+bool g3d_gltf_read(const void *bytes, size_t size, const char *path,
+                   G3dSrc *s) {
   cgltf_options opt;
   cgltf_data *d = NULL;
   cgltf_result r;
-  G3dModel *md;
   Ctx c;
   char dir[256] = "";
   size_t nprim = 0;
   bool ok = true;
 
+  memset(s, 0, sizeof(*s));
   memset(&opt, 0, sizeof(opt));
   r = cgltf_parse(&opt, bytes, size, &d);
   if (r == cgltf_result_success)
@@ -396,7 +562,7 @@ static G3dModel *load(const void *bytes, size_t size, const char *path) {
     if (d)
       cgltf_free(d);
     g3d_fail(result_text(r));
-    return NULL;
+    return false;
   }
 
   for (cgltf_size i = 0; i < d->nodes_count; i++)
@@ -406,91 +572,61 @@ static G3dModel *load(const void *bytes, size_t size, const char *path) {
   if (!nprim) {
     cgltf_free(d);
     g3d_fail("the model has no triangles");
-    return NULL;
+    return false;
   }
 
-  md = calloc(1, sizeof(*md));
-  if (md) {
-    md->mesh = calloc(nprim, sizeof(G3dMesh));
-    md->tex = calloc(d->images_count ? d->images_count : 1u, sizeof(G3dTexture *));
-  }
   memset(&c, 0, sizeof(c));
-  c.by_image = calloc(d->images_count ? d->images_count : 1u, sizeof(G3dTexture *));
-  if (!md || !md->mesh || !md->tex || !c.by_image) {
-    if (md) {
-      free(md->mesh);
-      free(md->tex);
-    }
-    free(md);
-    free(c.by_image);
-    cgltf_free(d);
+  s->node = calloc(d->nodes_count ? d->nodes_count : 1u, sizeof(G3dNode));
+  s->part = calloc(nprim, sizeof(G3dSrcPart));
+  s->tex = calloc(d->images_count ? d->images_count : 1u, sizeof(G3dTexture *));
+  c.by_image = malloc((d->images_count ? d->images_count : 1u) * sizeof(int));
+  if (!s->node || !s->part || !s->tex || !c.by_image) {
+    ok = false;
     g3d_fail("out of memory");
-    return NULL;
   }
+  for (cgltf_size i = 0; ok && i < d->images_count; i++)
+    c.by_image[i] = -2; /* not tried yet */
   if (path) {
     const char *slash = strrchr(path, '/');
     if (slash && (size_t)(slash - path + 1) < sizeof(dir))
       memcpy(dir, path, (size_t)(slash - path + 1));
   }
-  c.model = md;
   c.data = d;
   c.dir = path ? dir : NULL;
-  md->lo = vec3(1e30f, 1e30f, 1e30f);
-  md->hi = vec3(-1e30f, -1e30f, -1e30f);
+  c.src = s;
 
-  for (cgltf_size i = 0; i < d->nodes_count && ok; i++) {
+  for (cgltf_size i = 0; ok && i < d->nodes_count; i++) {
     const cgltf_node *n = &d->nodes[i];
-    float wm[16];
+    G3dNode *o = &s->node[i];
+    snprintf(o->name, sizeof(o->name), "%s", n->name ? n->name : "");
+    o->parent = n->parent ? (int)(n->parent - d->nodes) : -1;
+    node_rest(n, o);
+    s->nnode++;
+  }
+  if (ok && !skins(d, s))
+    ok = false;
+  for (cgltf_size i = 0; ok && i < d->nodes_count; i++) {
+    const cgltf_node *n = &d->nodes[i];
     if (!n->mesh || !in_scene(d, n))
       continue;
-    cgltf_node_transform_world(n, wm);
-    for (cgltf_size k = 0; k < n->mesh->primitives_count && ok; k++)
-      if (usable(&n->mesh->primitives[k]))
-        ok = primitive(&c, &n->mesh->primitives[k], wm);
+    for (cgltf_size k = 0; ok && k < n->mesh->primitives_count; k++) {
+      const cgltf_primitive *pr = &n->mesh->primitives[k];
+      if (!usable(pr))
+        continue;
+      ok = part(&c, n, pr, &s->part[s->npart]);
+      if (s->part[s->npart].nv) /* one with triangles */
+        s->npart++;
+    }
+  }
+  if (ok && !clips(d, s)) {
+    g3d_fail("out of memory");
+    ok = false;
   }
   free(c.by_image);
   cgltf_free(d);
-  if (!ok || !md->nmesh) {
-    if (ok)
-      g3d_fail("the model has no triangles");
-    g3d_model_free(md);
-    return NULL;
+  if (!ok) {
+    g3d_src_free(s, true);
+    return false;
   }
-  return md;
+  return true;
 }
-
-G3dModel *g3d_model_load_memory(const void *glb, size_t size) {
-  if (!glb || !size) {
-    g3d_fail("no model data");
-    return NULL;
-  }
-  return load(glb, size, NULL);
-}
-
-G3dModel *g3d_model_load(const char *path) {
-  size_t size = 0;
-  void *data = path ? fs_read_file(path, &size) : NULL;
-  G3dModel *m;
-  if (!data) {
-    g3d_fail("cannot read the model file");
-    return NULL;
-  }
-  m = load(data, size, path);
-  free(data);
-  return m;
-}
-
-int g3d_model_mesh_count(const G3dModel *m) { return m ? m->nmesh : 0; }
-
-G3dMesh *g3d_model_mesh(const G3dModel *m, int i) {
-  return m && i >= 0 && i < m->nmesh ? &m->mesh[i] : NULL;
-}
-
-void g3d_model_bounds(const G3dModel *m, Vec3 *min, Vec3 *max) {
-  if (min)
-    *min = m ? m->lo : vec3(0, 0, 0);
-  if (max)
-    *max = m ? m->hi : vec3(0, 0, 0);
-}
-
-int g3d_model_triangles(const G3dModel *m) { return m ? m->triangles : 0; }
