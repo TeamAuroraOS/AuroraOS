@@ -18,6 +18,11 @@
 static bool g_gpu;
 static u32 g_dirty; /* bit 0 the top screen, bit 1 the bottom */
 
+/* Set by app_g3d.c once an app draws in 3D; NULL otherwise, so 2D apps do
+ * not link it. */
+u32 (*g_app_g3d_present)(u32 dirty);
+void (*g_app_g3d_off)(void);
+
 volatile u8 *app_fb(Screen s) {
   return s == SCREEN_BOTTOM ? VRAM_BOT_A : VRAM_TOP_LA;
 }
@@ -115,6 +120,8 @@ void app_gfx_direct(bool on) {
   if (on == g_direct || !g_gpu)
     return;
   if (on) {
+    if (g_app_g3d_off)
+      g_app_g3d_off(); /* the CPU presents one picture */
     gpu_wait_idle();
     g_gpu_blit = g_screen_blit;
     g_screen_blit = 0;
@@ -128,12 +135,26 @@ void app_gfx_direct(bool on) {
 }
 
 u32 app_present(void) {
-  u32 d = g_dirty;
+  u32 d = g_dirty, right = 0;
 
   app_hid_home_menu_poll();
   g_dirty = 0;
   if (!d)
     return 0;
+  /* Stereoscopic 3D: both eyes of the top screen, and the bottom screen if it
+   * changed, at one blank (app_g3d.c gives the right eye's picture). */
+  if (g_app_g3d_present)
+    right = g_app_g3d_present(d);
+  if (right && g_gpu && !g_direct) {
+    gpu_wait_idle();
+    g_blit_src = 0;
+    if (gpu_present_st_async((u32)VRAM_TOP_BACK, right,
+                             (d & 2u) ? (u32)VRAM_BOT_BACK : 0u)) {
+      gpu_wait_idle();
+      app_hid_home_menu_poll();
+      return d;
+    }
+  }
   if (g_gpu && !g_direct && d == 3u) {
     /* Both panels switch at the same blank. Waited for, since screen_touch()
      * guards only one buffer. */
@@ -646,25 +667,16 @@ static GfxImage *load_bmp(const char *path) {
   return img;
 }
 
-GfxImage *gfx_image_load(const char *path) {
-  size_t len = 0;
-  u8 *data = fs_read_file(path, &len), *scratch;
+/* A PNG or JPEG in memory, with its alpha. */
+static GfxImage *decode(const u8 *data, size_t len) {
   GfxImage *img;
   ImageResult r;
   int w = 0, h = 0;
   u32 scratch_len;
+  u8 *scratch;
 
-  if (!data) {
-    g_img_err = "cannot read the file";
-    return NULL;
-  }
-  if (len >= 2 && data[0] == 'B' && data[1] == 'M') {
-    free(data);
-    return load_bmp(path);
-  }
   r = image_probe(data, (u32)len, &w, &h);
   if (r != IMG_OK) {
-    free(data);
     g_img_err = image_error(r);
     return NULL;
   }
@@ -673,7 +685,6 @@ GfxImage *gfx_image_load(const char *path) {
   scratch_len = 65536u + 48u * (u32)w;
   scratch = img ? malloc(scratch_len) : NULL;
   if (!scratch) {
-    free(data);
     gfx_image_free(img);
     g_img_err = "out of memory";
     return NULL;
@@ -681,7 +692,6 @@ GfxImage *gfx_image_load(const char *path) {
   r = image_decode_fit(data, (u32)len, (u8 *)img->pixels, w, h, scratch,
                        scratch_len);
   free(scratch);
-  free(data);
   if (r != IMG_OK) {
     gfx_image_free(img);
     g_img_err = image_error(r);
@@ -694,6 +704,32 @@ GfxImage *gfx_image_load(const char *path) {
   }
   g_img_err = "";
   return img;
+}
+
+GfxImage *gfx_image_load(const char *path) {
+  size_t len = 0;
+  u8 *data = fs_read_file(path, &len);
+  GfxImage *img;
+
+  if (!data) {
+    g_img_err = "cannot read the file";
+    return NULL;
+  }
+  if (len >= 2 && data[0] == 'B' && data[1] == 'M') {
+    free(data);
+    return load_bmp(path);
+  }
+  img = decode(data, len);
+  free(data);
+  return img;
+}
+
+GfxImage *gfx_image_load_memory(const void *data, size_t len) {
+  if (!data || !len) {
+    g_img_err = "no data";
+    return NULL;
+  }
+  return decode((const u8 *)data, len);
 }
 
 static inline void blend(u8 *p, uint32_t v) {

@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-__version__ = "1.1"
+__version__ = "1.2"
 
 SDK_DIR = Path(__file__).resolve().parent
 AURORA_ROOT = SDK_DIR.parent
@@ -48,11 +48,13 @@ AMENU_CFLAGS = [
 RUNTIME_SOURCES = [RUNTIME_DIR / n for n in (
     "app_start.s", "app_main.c", "app_gfx.c", "app_console.c", "app_hid.c",
     "app_sound.c", "app_cam.c", "app_fs.c", "app_sys.c", "app_syscalls.c",
-    "app_net.c", "app_socket.c", "app_dirent.c")]
+    "app_net.c", "app_socket.c", "app_dirent.c", "app_g3d.c",
+    "app_g3d_gltf.c", "app_cgltf.c")]
 # The OS's own code: drawing, GPU presents, touch, the timer, I2C (HOME, the
 # clock, the battery), FatFs and the SD driver, images, WAV, the crash screen,
-# and the network (AppNet.c, with the join's request and WPA2 key, and HTTPS:
-# Tls.c, its roots and the TCP rings, over BearSSL from lib/bearssl).
+# the network (AppNet.c, with the join's request and WPA2 key, and HTTPS:
+# Tls.c, its roots and the TCP rings, over BearSSL from lib/bearssl), and 3D
+# (P3d9.c's PICA200 command lists, Stereo9.c's 3D slider and screen).
 # --gc-sections keeps only what an app reaches.
 OS_SOURCES = [OS_SRC / n for n in (
     "screen.c", "i2c.c", "power.c", "model.c", "assets.c", "image.c",
@@ -61,8 +63,9 @@ OS_SOURCES = [OS_SRC / n for n in (
     "os/Gpu9.c", "os/Touch9.c", "os/Timer9.c", "os/crash.c", "os/crash.s",
     "os/AppNet.c", "os/WiFiJoin.c", "os/Crypto.c", "os/WiFiTcp.c",
     "os/WiFiUdp.c",
-    "os/Tls.c", "os/TlsRoots.c", "os/Json.c")]
+    "os/Tls.c", "os/TlsRoots.c", "os/Json.c", "os/P3d9.c", "os/Stereo9.c")]
 BEARSSL = AURORA_ROOT / "lib" / "bearssl"
+CGLTF = AURORA_ROOT / "lib" / "cgltf"  # glTF models (app_cgltf.c)
 BEARSSL_SOURCES = sorted((BEARSSL / "src").glob("*/*.c"))
 
 CC = "arm-none-eabi-gcc"
@@ -75,14 +78,15 @@ RUNTIME_CFLAGS = ARCH + [
     "-ffreestanding", "-fno-builtin", "-Wall", "-Wextra", "-g", "-O2",
     "-ffunction-sections", "-fdata-sections",
     "-I" + str(SDK_INCLUDE), "-I" + str(OS_INCLUDE), "-I" + str(RUNTIME_DIR),
-    "-I" + str(BEARSSL / "inc")]
+    "-I" + str(BEARSSL / "inc"), "-I" + str(CGLTF)]
 BEARSSL_CFLAGS = ARCH + [
     "-ffreestanding", "-fno-builtin", "-Wall", "-Wextra", "-g", "-O2",
     "-ffunction-sections", "-fdata-sections",
     "-I" + str(BEARSSL / "inc"), "-I" + str(BEARSSL / "src")]
-# Apps get the hosted C library.
+# Apps get the hosted C library, and <cgltf.h> (its code is in the runtime).
 APP_CFLAGS = ARCH + ["-Wall", "-Wextra", "-g", "-ffunction-sections",
-                     "-fdata-sections", "-I" + str(SDK_INCLUDE)]
+                     "-fdata-sections", "-I" + str(SDK_INCLUDE),
+                     "-I" + str(CGLTF)]
 LIBS = ["-Wl,--start-group", "-lc", "-lm", "-lgcc", "-Wl,--end-group"]
 
 LOAD_ADDR = 0x22000000
@@ -278,7 +282,8 @@ def runtime_objects(build_dir: Path, rebuild: bool, verbose: bool) -> list:
     out.mkdir(parents=True, exist_ok=True)
     deps = newest([*OS_INCLUDE.glob("*.h"), *SDK_INCLUDE.rglob("*.h"),
                    *RUNTIME_DIR.glob("*.h"), *(BEARSSL / "inc").glob("*.h"),
-                   *(BEARSSL / "src").glob("*.h"), Path(__file__)])
+                   *(BEARSSL / "src").glob("*.h"), *CGLTF.glob("*.h"),
+                   Path(__file__)])
     jobs, objs = [], []
     for src in RUNTIME_SOURCES + OS_SOURCES + BEARSSL_SOURCES:
         if src.parent == RUNTIME_DIR:
@@ -318,6 +323,19 @@ def collect_sources(inputs: list) -> tuple:
         else:
             raise BuildError(f"not found: {p}")
     return sources, icon
+
+
+def drop_runtime_sources(sources: list) -> list:
+    """Sources the runtime already builds (src/os/P3d9.c and Stereo9.c, which
+    3D apps listed themselves before SDK 1.8) would be linked twice."""
+    have = {p.resolve() for p in RUNTIME_SOURCES + OS_SOURCES}
+    kept = [s for s in sources if s.resolve() not in have]
+    for s in sources:
+        if s.resolve() in have:
+            print(f"Note: {s} is part of the SDK runtime; not built again.")
+    if not kept:
+        raise BuildError("no sources of the app's own")
+    return kept
 
 
 def safe_name(name: str) -> str:
@@ -361,6 +379,7 @@ def build(inputs: list, output: Path | None, *, icon: Path | None = None,
     find_tool(CC)
     find_tool(OBJCOPY)
     sources, found_icon = collect_sources(inputs)
+    sources = drop_runtime_sources(sources)
     icon = icon or found_icon
     first = Path(inputs[0])
     stem = first.resolve().name if first.is_dir() else first.stem

@@ -4,8 +4,9 @@
    tools/shbin2c.py turns it into gen/playtest_shbin.h.
 2. gen/assets.s brings assets/player.glb and assets/test_room.glb into the
    app with .incbin.
-3. sdk/aurcc.py builds this folder together with the OS's PICA200 command
-   list builder (src/os/P3d9.c) and 3D screen control (src/os/Stereo9.c).
+3. sdk/aurcc.py builds this folder. The OS's PICA200 command list builder
+   (src/os/P3d9.c), 3D screen control (src/os/Stereo9.c) and cgltf
+   (lib/cgltf) come with the SDK runtime from SDK 1.8.
 
 Run from anywhere: py sdk/examples/3D-PlayTest/build.py [-v]
 """
@@ -79,9 +80,8 @@ def main():
     shader()
     assets()
     run([sys.executable, REPO / "sdk" / "aurcc.py", "build", HERE,
-         REPO / "src" / "os" / "P3d9.c", REPO / "src" / "os" / "Stereo9.c",
          GEN / "assets.s",
-         "-I", REPO / "include", "-I", GEN, "-I", HERE / "lib" / "cgltf",
+         "-I", REPO / "include", "-I", GEN,
          "--icon", HERE / f"{NAME}.icon",
          "-o", OUT / f"{NAME}.bin", *(["-v"] if verbose else [])])
 

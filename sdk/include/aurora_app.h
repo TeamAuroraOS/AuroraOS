@@ -1,7 +1,8 @@
 /* aurora_app.h - the AuroraOS native app SDK.
  *
  * Everything an app written in C needs from AuroraOS: both screens and
- * drawing, buttons, touch and the circle pad, sound, files, time, system
+ * drawing, 3D drawn by the GPU with stereoscopic 3D (aurora_3d.h, included
+ * at the end), buttons, touch and the circle pad, sound, files, time, system
  * information and the network (HTTP and HTTPS). The C standard library
  * (devkitARM's newlib) works alongside it: printf() and friends write to an
  * on-screen console, malloc() has a 16 MB heap, fopen() and the rest of stdio
@@ -35,7 +36,7 @@
 extern "C" {
 #endif
 
-#define AURORA_SDK_VERSION "1.7"
+#define AURORA_SDK_VERSION "1.8"
 
 #define AURORA_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
 
@@ -185,6 +186,8 @@ typedef struct {
 
 /* NULL on failure; gfx_image_error() says why. Free with gfx_image_free(). */
 GfxImage *gfx_image_load(const char *path);
+/* A PNG or JPEG file already in memory (SDK 1.8). */
+GfxImage *gfx_image_load_memory(const void *data, size_t len);
 /* Every pixel clear (0). */
 GfxImage *gfx_image_new(int w, int h);
 void gfx_image_free(GfxImage *img);
@@ -617,5 +620,8 @@ void cam_set_led(bool on);
 #ifdef __cplusplus
 }
 #endif
+
+/* 3D on the top screen, drawn by the GPU (SDK 1.8): g3d_, mat4_ and vec3_. */
+#include "aurora_3d.h"
 
 #endif

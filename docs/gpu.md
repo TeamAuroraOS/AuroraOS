@@ -11,7 +11,7 @@ This document covers what works, how it is wired, and the licence situation.
 | PPF texture copy | Raw linear -> linear blit | **working on hardware** |
 | PPF display transfer | Rect copy with format conversion + v-flip | implemented, not yet exercised |
 | Anti-aliased 2D primitives (CPU) | Coverage-blended edges, gradients | **working on hardware** |
-| P3D | 3D command lists, shaders, vertices | **not implemented** |
+| P3D | 3D command lists, shaders, vertices, textures | **working on hardware** (the 3D Model screen and the Home Menu's banners; C apps through the SDK's `g3d_` from SDK 1.8); see [`stereo3d.md`](stereo3d.md) |
 
 Verified on a real console: hardware ID `0x00010002`, PSC fill and PPF texture
 copy both reporting `DONE` with the expected control readbacks (`0x102` = PSC

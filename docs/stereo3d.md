@@ -9,6 +9,7 @@
 | Command-list builder | `src/os/P3d9.c`, `include/p3d.h` |
 | Vertex shader | `src/os/model.v.pica`, built by `tools/shbin2c.py` |
 | The 3D Model screen | `src/os/Model3D.c`; see [`glb.md`](glb.md) |
+| 3D in C apps (SDK 1.8) | `sdk/runtime/app_g3d.c` over `P3d9.c` and `Stereo9.c`; see [`sdk/README.md`](../sdk/README.md#3d) |
 
 **Status: working on a New 3DS** (P3D, the 3D screen and the barrier,
 confirmed 2026-10-02 with the cube). Textured models drawn from vertex

@@ -12,7 +12,8 @@ Aurora is a custom OS for the Nintendo 3DS. **Current version: Beta 8 v0.1.7.1-e
 It has a Home Menu with pages, folders and themes, a File Explorer, a terminal,
 Wi-Fi with HTTPS, an app store (aShop), updates over Wi-Fi (Settings > System
 Update), stereoscopic 3D, and apps written in
-[Auric](auric-lang/README.md) or [C](sdk/README.md). The full list of what
+[Auric](auric-lang/README.md) or [C](sdk/README.md), which can draw in 3D
+with the GPU, in stereo with the 3D slider up. The full list of what
 works is in [`docs/features.md`](docs/features.md).
 
 ## How to install
@@ -104,7 +105,7 @@ Settings. More in [`docs/home.md`](docs/home.md).
 * [`docs/soft3d.md`](docs/soft3d.md): the software 3D renderer
 * [`docs/video.md`](docs/video.md): video playback in apps
 * [`auric-lang/README.md`](auric-lang/README.md): the Auric language and compiler
-* [`sdk/README.md`](sdk/README.md): writing apps in C
+* [`sdk/README.md`](sdk/README.md): writing apps in C, in 2D and 3D
 * [`cpu-stress/README.md`](cpu-stress/README.md): the CPU stress test and its results
 
 ## License

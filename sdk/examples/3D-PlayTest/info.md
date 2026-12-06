@@ -45,8 +45,10 @@ tools, `devkitPro/tools/bin`) and Windows Python (`py`). `build.py`:
    `gen/playtest_shbin.h` with the OS's `tools/shbin2c.py`;
 2. writes `gen/assets.s`, which brings `assets/player.glb` and
    `assets/test_room.glb` into the app with `.incbin`;
-3. runs `sdk/aurcc.py` on this folder plus the OS's `src/os/P3d9.c` and
-   `src/os/Stereo9.c`, with `include/` and `gen/` on the include path.
+3. runs `sdk/aurcc.py` on this folder, with `include/` and `gen/` on the
+   include path. The OS's `src/os/P3d9.c` and `src/os/Stereo9.c`, and cgltf,
+   come with the SDK runtime (SDK 1.8); before that the build listed them
+   itself.
 
 Everything generated goes to `sdk/build/apps/3D-PlayTest` (git-ignored).
 
@@ -54,7 +56,8 @@ Everything generated goes to `sdk/build/apps/3D-PlayTest` (git-ignored).
 
 ### cgltf 1.15 (ported)
 
-`lib/cgltf/cgltf.h`, by Johannes Kuhlmann, MIT licence (`lib/cgltf/LICENSE`),
+`lib/cgltf/cgltf.h` at the repository's root (this app's own copy until SDK
+1.8), by Johannes Kuhlmann, MIT licence (`lib/cgltf/LICENSE`),
 from <https://github.com/jkuhlmann/cgltf> tag v1.15.
 
 **Why.** Both models are glTF 2.0 binaries (`.glb`). The player needs more
@@ -67,7 +70,8 @@ the file, so a broken model gives a message rather than a crash. It is one C99
 header that needs only `malloc` and the string functions, which newlib has.
 
 **The port.** `cgltf.h` is upstream's file unchanged (same SHA-1 as the tag).
-The port is in `cgltf_port.c`:
+The port is in the SDK runtime, `sdk/runtime/app_cgltf.c` (this app's
+`cgltf_port.c` until SDK 1.8), so every C app can `#include <cgltf.h>`:
 
 * `CGLTF_ATOF` is replaced by `cgltf_port_atof`, a float-precision decimal
   parser. Blender writes numbers like `0.15000000596046448`, and newlib's
@@ -83,8 +87,10 @@ The port is in `cgltf_port.c`:
 
 ### AuroraOS's own code
 
-The SDK does not expose 3D yet, so the app links the OS's own 3D code,
-which the OS's 3D Model screen already runs on hardware:
+The app was written before the SDK had 3D of its own (`g3d_`, SDK 1.8; see
+`sdk/README.md`, "3D"), and draws with the OS's own 3D code directly. The SDK
+runtime now links that code for every app, so this app includes its headers
+and calls it as before. The OS's 3D Model screen already runs it on hardware:
 
 * **`src/os/P3d9.c`**: builds PICA200 command lists (register writes, the
   vertex shader upload, vertex buffers, DrawElements, the combiner and the
@@ -235,7 +241,7 @@ needed. The bottom screen says which are in use.
 | `cstick.c`, `cstick.h` | the New 3DS C-stick over I2C |
 | `vmath.c`, `vmath.h` | float vectors, quaternions, affine matrices |
 | `game.h` | shared types |
-| `cgltf_port.c`, `lib/cgltf/` | cgltf and its port |
+| (`sdk/runtime/app_cgltf.c`, `lib/cgltf/`) | cgltf and its port, in the SDK from 1.8 |
 | `playtest.v.pica` | the vertex shader |
 | `assets/` | the player and room models built into the app |
 | `3D-PlayTest.icon` | the Home Menu icon |

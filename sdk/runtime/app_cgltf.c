@@ -1,6 +1,8 @@
 /* cgltf 1.15 (lib/cgltf/cgltf.h, MIT licence, Johannes Kuhlmann), built for
- * AuroraOS's ARM9. The header is upstream's file unchanged; what the port
- * needs is configured here, before it is included. See info.md.
+ * AuroraOS's ARM9 as part of the SDK runtime (SDK 1.8; it was the 3D
+ * PlayTest's own until then). The header is upstream's file unchanged; what
+ * the port needs is configured here, before it is included. Apps reach it
+ * with #include <cgltf.h>; g3d_model_load() (app_g3d_gltf.c) uses it too.
  *
  * newlib gives cgltf malloc (the SDK's 16 MB heap), atoi, atoll and the
  * string functions. Its numbers go through cgltf_port_atof below instead of
@@ -10,6 +12,7 @@
  * and one rounding are all it can use. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 float cgltf_port_atof(const char *s);
 

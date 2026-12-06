@@ -2,9 +2,9 @@
 
 Apps for AuroraOS can be written in plain C as well as in
 [Auric](../auric-lang/README.md). A C app uses one header,
-[`include/aurora_app.h`](include/aurora_app.h), for the screens, input, sound,
-files, system information and the network (HTTP), and the whole C standard
-library besides:
+[`include/aurora_app.h`](include/aurora_app.h), for the screens, 3D drawn by
+the GPU with stereoscopic 3D, input, sound, files, system information and the
+network (HTTP), and the whole C standard library besides:
 `printf()` writes to an on-screen console, `malloc()` has a 16 MB heap,
 `fopen()` reads and writes the SD card, `time()` reads the console's clock,
 `<dirent.h>` lists folders, BSD sockets reach the network, and `<math.h>`,
@@ -41,6 +41,7 @@ int main(void) {
 * [Writing an app](#writing-an-app)
 * [The API at a glance](#the-api-at-a-glance)
 * [The camera](#the-camera)
+* [3D](#3d)
 * [Aurora Menu plugins](#aurora-menu-plugins)
 * [The C library](#the-c-library)
 * [Memory](#memory)
@@ -326,12 +327,14 @@ Everything is declared, with comments, in
 | Screens | `SCREEN_TOP` (400 x 240), `SCREEN_BOTTOM` (320 x 240, touch); `gfx_width`, `gfx_present`, `gfx_framebuffer`, `gfx_mark` |
 | Shapes | `gfx_clear`, `gfx_pixel`, `gfx_get_pixel`, `gfx_rect`, `gfx_rect_blend`, `gfx_rect_outline`, `gfx_round_rect`, `gfx_gradient`, `gfx_line`, `gfx_circle`, `gfx_circle_outline`, `gfx_triangle` |
 | Text | `gfx_text` (8x8), `gfx_text_scaled`, `gfx_print` (any font), `gfx_text_width`, `gfx_line_height`, `gfx_fonts_loaded`; fonts `FONT_MONO`, `FONT_SMALL`, `FONT_REGULAR`, `FONT_BOLD`, `FONT_TITLE` |
-| Images | `gfx_image_load` (PNG with alpha, JPEG, BMP), `gfx_image_new`, `gfx_image_free`, `gfx_image`, `gfx_image_part` (sprite sheets), `gfx_image_scaled`, `gfx_image_error` |
+| Images | `gfx_image_load` (PNG with alpha, JPEG, BMP), `gfx_image_load_memory`, `gfx_image_new`, `gfx_image_free`, `gfx_image`, `gfx_image_part` (sprite sheets), `gfx_image_scaled`, `gfx_image_error` |
 | Console | `printf` and stdout/stderr, `con_init`, `con_clear`, `con_color`, `con_move`, `con_cols`, `con_rows`; ANSI `ESC[2J`, `ESC[K`, `ESC[row;colH` and colours |
 | Input | `hid_scan`, `hid_keys_down`, `hid_keys_held`, `hid_keys_up`, `hid_wait`, `hid_touch_held`/`down`/`up`, `hid_touch_x`/`y`, `hid_touch_in`, `hid_cpad`; `KEY_A` ... `KEY_Y`, `KEY_TOUCH`, `KEY_CPAD_*` |
 | Sound | `snd_load` (WAV), `snd_play`, `snd_play_volume`, `snd_music`, `snd_music_volume`, `snd_stop_music`, `snd_stop_sounds`, `snd_unload_all`, `snd_available` |
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
+| 3D | `g3d_begin`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_shade`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; glTF models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_free`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
+| Maths | `Vec3`, `vec3`, `vec3_add`, `vec3_sub`, `vec3_scale`, `vec3_dot`, `vec3_cross`, `vec3_length`, `vec3_normalize`, `vec3_lerp`; `Mat4`, `mat4_identity`, `mat4_mul`, `mat4_translate`, `mat4_scale`, `mat4_rotate_x`/`y`/`z`, `mat4_rotate`, `mat4_transform`, `mat4_inverse`, `mat4_apply`, `mat4_apply_dir`; `G3D_PI`, `G3D_DEG` |
 | Camera | `cam_allowed`, `cam_start`, `cam_stop`, `cam_ready`, `cam_frame_seq`, `cam_frame_bgr`, `cam_draw`, `cam_save_bmp`, `cam_set_led`; `CAMERA_FRONT`, `CAMERA_BACK` ([The camera](#the-camera)) |
 | Network | `net_available`, `net_connect`, `net_connected`, `net_error`, `net_address`, `net_resolve`, `net_ping`, `net_on_wait`, `net_tcp_exchange`; `http_get`, `http_post`, `http_request`, `http_header`, `http_free`, `http_download`, `http_url_encode`; and BSD sockets ([Sockets](#sockets)) |
 
@@ -377,6 +380,114 @@ plain copy; `cam_frame_bgr()` gives the frame for your own processing, and
 shines white while the camera streams (`cam_set_led(false)` cannot turn it off
 then), and leaving the app stops the camera. The driver runs on the ARM11
 core (core 150); details in [`docs/camera.md`](../docs/camera.md).
+
+## 3D
+
+New in SDK 1.8. The top screen can show 3D drawn by the GPU, the PICA200,
+through the same path the OS's own 3D uses (the 3D Model screen and the Home
+Menu's 3D banners), with stereoscopic 3D when the 3D slider is up. It is all
+in [`include/aurora_3d.h`](include/aurora_3d.h), which `aurora_app.h`
+includes, so a 3D app builds like any other. An app that draws no 3D does not
+link any of it.
+
+```c
+G3dMesh *cube = g3d_mesh_cube(1.0f, RGB(80, 200, 160));
+G3dCamera cam = {.position = {0, 1.5f, 4}, .target = {0, 0, 0}};
+float spin = 0;
+
+while (app_loop()) {
+  Mat4 m = mat4_rotate_y(spin += 0.02f);
+  g3d_begin(&cam);
+  g3d_draw(cube, &m);
+  g3d_end();                                     /* the 3D frame */
+  gfx_print(SCREEN_TOP, 8, 8, FONT_SMALL, COLOR_WHITE, "%d fps",
+            app_fps());                          /* 2D on top of it */
+}
+```
+
+**A frame** is drawn between `g3d_begin()`, which takes the camera (where it
+is, the point it looks at, the field of view), and `g3d_end()`, which draws
+it into the top screen's backbuffer for the next `app_loop()` to show. Text,
+shapes and images drawn with the `gfx_` functions after `g3d_end()` go on top
+of the 3D, and the bottom screen is free for 2D as always. Units are the
+app's own (glTF models are in metres); +Y is up and the camera looks along
+its own -Z, as in OpenGL and glTF.
+
+**Meshes** are triangles: `g3d_mesh_new()` takes vertices (position, texture
+coordinate, colour) and 16-bit indices, and copies them into memory the GPU
+reads. `g3d_mesh_cube()`, `g3d_mesh_box()`, `g3d_mesh_plane()` and
+`g3d_mesh_sphere()` make the usual shapes. A mesh is drawn as often as needed
+with a transform each time (`mat4_transform()` builds one from a position,
+a rotation and a scale). `g3d_mesh_update()` rewrites vertices for meshes that
+change. How a mesh mixes with what is behind it is `g3d_mesh_blend()`: solid,
+cut out by the texture's alpha (leaves, fences), see-through (drawn after the
+solid meshes, far to near) or added on top (glows, fire).
+`g3d_draw_tinted()` colours or fades one draw.
+
+**Lighting** is baked into vertex colours on the CPU when a mesh is made,
+not worked out by the GPU each frame: `g3d_light()` sets a direction and an
+ambient level for the shapes and models made after it, and `g3d_shade()`
+lights an app's own vertices the same way. Something that turns keeps the
+shading it was made with.
+
+**Textures** come from PNG (with alpha), JPEG or BMP files
+(`g3d_texture_load()`) or from a `GfxImage` the app drew itself
+(`g3d_texture_from_image()`). Sizes that are powers of two from 8 to 1024
+are used as they are; others are stretched to the next one. Mipmaps are made
+at load, so a texture takes about 5.3 bytes a texel of the heap. Texture
+coordinate (0, 0) is the image's top left. `g3d_texture_smooth(t, false)`
+keeps pixel art sharp.
+
+**Models**: `g3d_model_load()` reads glTF 2.0 files as Blender exports them,
+`.glb` or `.gltf` with its files beside it. The scene is baked into one static
+model: node transforms, base colours, vertex colours, emission, base colour
+textures (PNG or JPEG) and the alpha modes; each part is a mesh that can be
+restyled. Skins and animations are not played by `g3d_`, but cgltf, which
+reads the files, is part of the runtime: `#include <cgltf.h>` gives an app the
+whole file, as the 3D PlayTest uses it for its walking, skinned player.
+
+**Sprites**: `g3d_sprite()` and `g3d_sprite_part()` draw a texture, or a part
+of it, in top-screen pixels over the 3D, scaled and faded by the GPU.
+`g3d_project()` says where a point of the world lands on the screen, for a
+sprite or a 2D label that follows something.
+
+**Stereoscopic 3D** needs nothing from the app: with the slider up, on a
+model with a 3D screen, `g3d_end()` draws the scene once for each eye and
+`app_loop()` shows both. Things at the camera's focus distance (the target,
+unless `G3dCamera.focus` says otherwise) sit on the screen's surface; nearer
+ones come out of it. `g3d_stereo()` makes the effect deeper or shallower, or
+turns it off for the app. 2D drawn on the top screen after `g3d_end()` goes to
+the left eye's picture, so a HUD is drawn once for each eye:
+
+```c
+for (int e = 0; e < g3d_eye_count(); e++) {
+  g3d_select_eye(e);
+  gfx_print(SCREEN_TOP, 8, 8, FONT_SMALL, COLOR_WHITE, "Score %d", score);
+}
+g3d_select_eye(0);
+```
+
+A frame that draws on the top screen without `g3d_end()`, such as a 2D menu,
+puts the screen back in 2D until the next 3D frame. On an Old 3DS the 3D
+switches on but shows no depth yet, as with the OS's own 3D
+([`../docs/stereo3d.md`](../docs/stereo3d.md)).
+
+**Speed.** The GPU does the work per vertex and per pixel; the CPU builds a
+command list for each frame (a few hundred bytes a draw) and works out a
+matrix for each draw in software, since the ARM9 has no floating-point unit.
+Fewer, larger meshes are faster than many small ones: a few hundred draws a
+frame is reasonable, and 3D doubles the work. `g3d_stats()` gives the draws,
+triangles and GPU time of the last frame. A mesh has at most 65,535 vertices.
+Meshes, textures and the command list (128 KB, growing to at most 1 MB) come
+from the `malloc()` heap, as does the right eye's picture (288,000 bytes) once 3D is
+on.
+
+`g3d_` needs the GPU, so it works only in an app started from the Home Menu,
+Files or the Terminal; elsewhere `g3d_init()` returns false and
+`g3d_error()` says why. The `scene3d` example shows most of it, and
+[`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) goes further with the
+OS's 3D code directly (`P3d9.c`): skinning, collision and a third-person
+camera.
 
 ## Aurora Menu plugins
 
@@ -495,6 +606,8 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 | [`examples/net`](examples/net/main.c) | the network: joins with a spinner from `net_on_wait()`, fetches a page (A), pings a host (Y), downloads the page into its data folder (X) |
 | [`examples/system_menu`](examples/system_menu/main.c) | checks L + Down + Select while the app uses Down and Select for gameplay |
 | [`examples/sockets`](examples/sockets/main.c) | BSD sockets and `<dirent.h>`: a page over a TCP socket (A), the time from an NTP server over UDP (X), the data folder through `scandir()` (Y) |
+| [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, labels that follow them, stereoscopic 3D; a `model.glb` in its data folder is shown too ([3D](#3d)) |
+| [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) | a third-person 3D test: a skinned player walks around a room model, with collision and a camera that avoids walls; built with its own `build.py` |
 | [`examples/amenu_demo`](examples/amenu_demo/main.c) | an Aurora Menu plugin, not an app (`build --amenu`): a page that switches a status HUD on the top screen (see [`docs/amenu.md`](../docs/amenu.md)) |
 
 ```
@@ -508,8 +621,9 @@ An app is built from four parts: the app's objects; the SDK runtime in
 drawing, `src/os/Gpu9.c` for presents, `src/os/Touch9.c`, `src/os/Timer9.c`,
 `src/i2c.c` and `src/power.c` for HOME, the clock and the battery, FatFs and
 the SD driver, `src/image.c` and `src/jpeg.c`, `src/wavload.c`,
-`src/assets.c` for the fonts, `src/os/crash.c` for the crash screen, and
-`src/os/AppNet.c` with `WiFiJoin.c` and `Crypto.c` for the network); and
+`src/assets.c` for the fonts, `src/os/crash.c` for the crash screen,
+`src/os/AppNet.c` with `WiFiJoin.c` and `Crypto.c` for the network, and
+`src/os/P3d9.c` and `Stereo9.c` for 3D); cgltf from `../lib/cgltf`; and
 newlib. `aurcc.py` puts a generated header first (a branch over the
 `AURICON1` icon block the Home Menu reads, see
 [`../docs/apps.md`](../docs/apps.md)), links at `0x22000000` with
@@ -583,6 +697,22 @@ sockets, so `include/` carries `<sys/socket.h>`, `<netinet/in.h>`,
 `<netinet/tcp.h>`, `<arpa/inet.h>`, `<netdb.h>`, `<poll.h>` and
 `<sys/ioctl.h>`.
 
+**3D** (`runtime/app_g3d.c`) keeps a frame's draw calls until `g3d_end()`,
+then builds a PICA200 command list from them with the OS's `P3d9.c`: the
+render target, the vertex shader (the OS's `model.v.pica`, kept assembled in
+`runtime/app_g3d_shader.h`), the backdrop, the solid meshes as drawn, the
+see-through ones sorted far to near, then the sprites. `gpu_p3d()` has the
+ARM11 core clear the GPU's render target, run the list and copy the frame into
+the top screen's backbuffer, all before it returns. With the 3D slider up
+(`Stereo9.c` reads it and switches the screen and its parallax barrier), each
+eye gets a list with its own projection, the right eye's frame going to a
+buffer of its own, and `app_present()` shows both eyes and the bottom screen
+at one blank (`GPU_OP_PRESENT_ST`) through a hook `app_g3d.c` sets, so 2D
+apps link none of it. glTF files go through `runtime/app_g3d_gltf.c` and
+cgltf (`runtime/app_cgltf.c`). The 3D code was checked on a PC by
+[`tests/g3d`](tests/g3d/README.md), which runs it and rasterises the command
+lists it builds.
+
 **Folders** through `<dirent.h>` use devkitARM's header, whose `DIR` is
 libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 `DIR` in over `fs_dir_open()`.
@@ -602,6 +732,11 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_net.c` | the network: `net_` and `http_` over `src/os/AppNet.c`, CPU presents while a call waits |
 | `runtime/app_socket.c` | BSD sockets, `poll`, `select`, `fcntl`, `ioctl`, `getaddrinfo` and the address helpers |
 | `runtime/app_dirent.c` | `<dirent.h>` |
+| `include/aurora_3d.h` | the 3D API, included by `aurora_app.h` |
+| `runtime/app_g3d.c`, `runtime/app_g3d.h` | 3D: maths, meshes, shapes, textures, frames, command lists, stereo |
+| `runtime/app_g3d_gltf.c` | glTF models |
+| `runtime/app_g3d_shader.h` | the vertex shader, assembled |
+| `runtime/app_cgltf.c` | cgltf's code and its number parser, for `<cgltf.h>` |
 | `runtime/app_syscalls.c` | newlib's system calls, `assert`, `abort` |
 | `aurcc.py` | the build tool |
 
@@ -616,8 +751,12 @@ and `examples/videotest`. The first such build also compiles FFmpeg
 
 ## Limits
 
-* One screen layer each, 24-bit colour, no 3D or stereoscopic drawing yet
-  (the OS's PICA200 3D pipeline is not exposed).
+* One screen layer each, 24-bit colour. 3D is on the top screen only, with
+  lighting baked into vertex colours rather than worked out by the GPU, no
+  skinning or animation in `g3d_` (`<cgltf.h>` reads them), and no
+  stereoscopic depth on an Old 3DS yet ([3D](#3d)). The 3D was checked on a
+  PC ([`tests/g3d`](tests/g3d/README.md)) but has not been run on a console
+  yet; the OS code under it has.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD
@@ -642,6 +781,7 @@ The runtime and the OS code an app links are part of AuroraOS: GPL-3.0, with
 `src/os/Gpu9.c` under GPL-2.0, and the network code (`src/os/AppNet.c`,
 `WiFiJoin.c`, `Crypto.c`, `WiFiTcp.c`, part of the Wi-Fi driver) under
 GPL-2.0 too, as is `WiFiUdp.c` (see the main [README](../README.md#license)). BearSSL
-(`../lib/bearssl`, for HTTPS) is under the MIT licence.
+(`../lib/bearssl`, for HTTPS) and cgltf (`../lib/cgltf`, for glTF models) are
+under the MIT licence.
 newlib is under its own BSD-style licences. An app built with the SDK
 contains that code, so its distribution follows those licences.

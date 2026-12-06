@@ -66,7 +66,9 @@ py sdk/aurcc.py build sdk/examples/hello -o Hello.bin
 
 Apps can be written in C with the SDK in [`sdk/`](../sdk/README.md): one
 header, `sdk/include/aurora_app.h`, for drawing on both screens (shapes, the
-OS's Figtree fonts, PNG/JPEG/BMP images with alpha), buttons, touch and the
+OS's Figtree fonts, PNG/JPEG/BMP images with alpha), 3D on the top screen
+drawn by the GPU with stereoscopic 3D (from SDK 1.8: meshes, textures, glTF
+models, sprites; `sdk/include/aurora_3d.h`), buttons, touch and the
 circle pad, sound, files and system information, plus devkitARM's newlib for
 the C library (`printf` to an on-screen console, `malloc`, `fopen` on the SD
 card, `time`). `sdk/aurcc.py` compiles them with the OS's ARM9 flags, links
@@ -86,8 +88,9 @@ save there from the start and find its files next time; the SDK's
 folder made and calls `fs_mkdir(app_dir())` itself.
 
 Examples: `sdk/examples/hello`, `demo` (shapes, fonts, painting, saving a
-BMP), `bricks` (a breakout game that keeps its high score) and `net` (the
-network).
+BMP), `bricks` (a breakout game that keeps its high score), `net` (the
+network) and `scene3d` (3D: textured shapes, a see-through block, a sprite and
+labels, stereoscopic 3D, and a glTF model from its data folder).
 
 A C app has run on a New 3DS: the CPU stress test (`cpu-stress/`, 2026-10-08)
 drew both screens, read the buttons and the battery, and wrote its results

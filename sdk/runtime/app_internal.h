@@ -66,6 +66,11 @@ void app_dirty(Screen s);
 /* Presents by the CPU to framebuffer A, which is put on show, while the
  * core runs a network call. */
 void app_gfx_direct(bool on);
+/* Set by app_g3d.c when an app uses 3D. The first is called by every present
+ * with the screens drawn on, and returns the right eye's picture when the top
+ * screen is to be shown in stereo, else 0; the second turns stereo off. */
+extern u32 (*g_app_g3d_present)(u32 dirty);
+extern void (*g_app_g3d_off)(void);
 
 void app_hid_init(void);
 

@@ -10,6 +10,11 @@
 | Command lists, stereo | `src/os/P3d9.c`; see [`stereo3d.md`](stereo3d.md) |
 | Software fallback | `src/os/Soft3D.c`; see [`soft3d.md`](soft3d.md) |
 
+C apps load glTF models with the SDK's `g3d_model_load()` instead
+([`sdk/README.md`](../sdk/README.md#3d)), which reads them with cgltf and
+keeps them in the app's own heap; this loader's fixed addresses belong to the
+OS.
+
 **Status: working on a New 3DS** (2026-10-02, with a textured model). Other
 models' files were checked on the PC; see "What has been checked".
 
