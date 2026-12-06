@@ -98,8 +98,130 @@ class HeaderTests(unittest.TestCase):
         self.assertEqual(aurcc.safe_name(""), "app")
 
 
+import romfs  # noqa: E402
+import appbanner  # noqa: E402
+
+
+def fake_app(payload: bytes = b"\0" * 200, icon: bool = True) -> bytes:
+    head = struct.pack("<4s8I", b"AURC", 36, len(payload), 0x22000000,
+                       0x22000000, 0, 0, 0, 0)
+    return head + payload + (b"AIC1" + b"\0" * 2052 if icon else b"")
+
+
+def fake_banner() -> bytes:
+    """A banner appbanner accepts: the seal, no chunks, the checksum."""
+    import binascii
+    b = bytearray(b"BNR\x03" + appbanner.CREDIT + struct.pack("<IHHII", 32, 0, 0, 32, 0))
+    crc = binascii.crc32(bytes(b), appbanner.SEED) & 0xFFFFFFFF
+    b[28:32] = struct.pack("<I", crc)
+    return bytes(b)
+
+
+class RomfsTests(unittest.TestCase):
+    FILES = [("hello.txt", b"hi"), ("Models/Level.g3d", bytes(range(256)) * 9),
+             ("a/b.txt", b"b"), ("a/b/c.txt", b"cc"), ("empty", b"")]
+
+    def test_round_trip(self):
+        pack = romfs.make(self.FILES)
+        self.assertEqual(sorted(romfs.read(pack)), sorted(self.FILES))
+        app = fake_app()
+        image = romfs.attach(app, pack)
+        size, gap, magic = struct.unpack_from("<II8s", image, len(image) - 16)
+        self.assertEqual(magic, b"ROMFSEND")
+        start = len(image) - 16 - size
+        self.assertEqual(start % 16, 0)
+        self.assertEqual(start - gap, len(app))
+        self.assertEqual(romfs.split(image), (app, pack))
+        self.assertEqual(romfs.attach(image, None), app)
+        self.assertEqual(romfs.attach(romfs.attach(image, pack), pack), image)
+        self.assertEqual(romfs.split(app), (app, None))
+
+    def test_layout(self):
+        pack = romfs.make(self.FILES)
+        magic, version, count, names = struct.unpack_from("<4sIII", pack)
+        self.assertEqual((magic, version, count), (b"AROM", 1, 5))
+        listed = []
+        for i in range(count):
+            noff, doff, size, zero = struct.unpack_from("<IIII", pack, 16 + 16 * i)
+            self.assertEqual((doff % 16, zero), (0, 0))
+            at = 16 + 16 * count + noff
+            listed.append(pack[at:pack.index(b"\0", at)])
+        # Sorted as bytes with A-Z as a-z, which the runtime searches by.
+        self.assertEqual(listed, sorted(listed, key=bytes.lower))
+        self.assertEqual(listed[0], b"a/b.txt")  # "." sorts before "/"
+
+    def test_bad_names(self):
+        for name in ("/abs", "a//b", "a/../b", "a\\b", "", "dir/", "./x"):
+            with self.assertRaises(romfs.RomfsError, msg=name):
+                romfs.make([(name, b"")])
+        with self.assertRaises(romfs.RomfsError):
+            romfs.make([("Readme.txt", b""), ("README.TXT", b"")])
+
+    def test_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "sub").mkdir()
+            (dp / "sub" / "x.bin").write_bytes(b"x")
+            (dp / "top.txt").write_bytes(b"t")
+            (dp / ".hidden").write_bytes(b"h")
+            (dp / "Thumbs.db").write_bytes(b"h")
+            (dp / ".git").mkdir()
+            (dp / ".git" / "HEAD").write_bytes(b"h")
+            names = [n for n, _ in romfs.read(romfs.make_from_folder(dp))]
+        self.assertEqual(names, ["sub/x.bin", "top.txt"])
+
+    def test_banner_keeps_pack(self):
+        pack = romfs.make(self.FILES)
+        image = romfs.attach(fake_app(), pack)
+        bnr = fake_banner()
+        with_banner = appbanner.embed(image, bnr)
+        head, got = romfs.split(with_banner)
+        self.assertEqual(got, pack)
+        self.assertEqual(head, fake_app() + bnr)
+        self.assertEqual(appbanner.strip(with_banner), image)
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            app = dp / "App.bin"
+            app.write_bytes(fake_app(icon=False))
+            (dp / "in" / "m").mkdir(parents=True)
+            (dp / "in" / "m" / "x.txt").write_bytes(b"hello")
+            self.assertEqual(romfs.main(["set", str(app), str(dp / "in")]), 0)
+            self.assertEqual(romfs.main(["extract", str(app), str(dp / "out")]), 0)
+            self.assertEqual((dp / "out" / "m" / "x.txt").read_bytes(), b"hello")
+            self.assertEqual(romfs.main(["strip", str(app)]), 0)
+            self.assertEqual(app.read_bytes(), fake_app(icon=False))
+
+
 @unittest.skipUnless(shutil.which(aurcc.CC), "arm-none-eabi-gcc not on PATH")
 class BuildTests(unittest.TestCase):
+    def test_build_romfs_folder(self):
+        """An app folder's romfs/ folder goes into the app, and is not
+        compiled; --no-romfs leaves it out."""
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            app = dp / "Packed"
+            (app / "romfs" / "data").mkdir(parents=True)
+            shutil.copy(SDK / "examples" / "hello" / "main.c", app / "main.c")
+            (app / "romfs" / "data" / "note.txt").write_bytes(b"inside")
+            (app / "romfs" / "broken.c").write_text("this is not C", encoding="ascii")
+            out = dp / "Packed.bin"
+            aurcc.build([str(app)], out, build_dir=dp / "b")
+            data = out.read_bytes()
+            head, pack = romfs.split(data)
+            self.assertEqual(sorted(romfs.read(pack)),
+                             [("broken.c", b"this is not C"), ("data/note.txt", b"inside")])
+            _, off, size = struct.unpack_from("<4sII", head)
+            self.assertLessEqual(len(head) - (off + size), 15)  # alignment only
+            aurcc.build([str(app)], out, build_dir=dp / "b", romfs_dir=False)
+            self.assertEqual(romfs.split(out.read_bytes())[1], None)
+            other = dp / "assets"
+            other.mkdir()
+            (other / "x").write_bytes(b"1")
+            aurcc.build([str(app)], out, build_dir=dp / "b", romfs_dir=other)
+            self.assertEqual(romfs.read(romfs.split(out.read_bytes())[1]), [("x", b"1")])
+
     def test_build_hello(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "Hello.bin"

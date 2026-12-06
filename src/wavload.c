@@ -30,6 +30,11 @@ static int wav_sample(const u8 *s, u32 depth, u32 chans) {
 
 WavResult wav_load(const char *path, u8 *dst, u32 max, int halve,
                    WavInfo *info) {
+  return wav_load_range(path, 0, 0xFFFFFFFFu, dst, max, halve, info);
+}
+
+WavResult wav_load_range(const char *path, u32 base, u32 len, u8 *dst,
+                         u32 max, int halve, WavInfo *info) {
   static FIL f;
   static u8 buf[CHUNK];
   UINT br;
@@ -40,6 +45,14 @@ WavResult wav_load(const char *path, u8 *dst, u32 max, int halve,
 
   if (f_open(&f, path, FA_READ) != FR_OK)
     return WAV_ERR_OPEN;
+  /* The WAV is the bytes [base, end) of the file. */
+  u32 end = (u32)f_size(&f);
+  if (base > end || f_lseek(&f, base) != FR_OK) {
+    f_close(&f);
+    return WAV_ERR_OPEN;
+  }
+  if (len < end - base)
+    end = base + len;
   if (f_read(&f, hdr, 12, &br) != FR_OK || br != 12) {
     f_close(&f);
     return WAV_ERR_OPEN;
@@ -60,7 +73,12 @@ WavResult wav_load(const char *path, u8 *dst, u32 max, int halve,
       return have_fmt ? WAV_ERR_DATA : WAV_ERR_FORMAT;
     }
     u32 clen = rd32(ch + 4);
-    u32 left = (u32)(f_size(&f) - f_tell(&f));
+    u32 at = (u32)f_tell(&f);
+    u32 left = at < end ? end - at : 0;
+    if (at > end) { /* the chunk header ran past the WAV's end */
+      f_close(&f);
+      return have_fmt ? WAV_ERR_DATA : WAV_ERR_FORMAT;
+    }
     if (ch[0] == 'f' && ch[1] == 'm' && ch[2] == 't' && ch[3] == ' ') {
       u8 fm[16];
       if (clen < 16 || clen > left || f_read(&f, fm, 16, &br) != FR_OK ||
@@ -78,7 +96,7 @@ WavResult wav_load(const char *path, u8 *dst, u32 max, int halve,
         return WAV_ERR_DATA;
       }
     } else if (ch[0] == 'd' && ch[1] == 'a' && ch[2] == 't' && ch[3] == 'a') {
-      data_len = clen;
+      data_len = clen < left ? clen : left; /* nothing past the WAV's end */
       break;
     } else {
       if (clen > left || f_lseek(&f, f_tell(&f) + clen + (clen & 1u)) != FR_OK) {

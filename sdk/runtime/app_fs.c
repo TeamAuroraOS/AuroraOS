@@ -1,5 +1,7 @@
 /* Files on the SD card through FatFs: the fs_ functions, and the descriptor
- * table behind the C library's open(), read(), write() and the rest. */
+ * table behind the C library's open(), read(), write() and the rest. Paths
+ * starting "romfs:" are the files inside the app (app_romfs.c): read-only,
+ * each open one a FatFs handle on the app's file, kept within its bytes. */
 #include "app_internal.h"
 #include "ff.h"
 
@@ -21,12 +23,18 @@ static char g_cwd[FS_NAME_MAX + 8] = "0:";
 typedef struct {
   FIL f;
   bool used, append;
+  bool rom;          /* a romfs:/ file: bytes [base, base + size) of f */
+  u32 base, size;
 } FdSlot;
 
 static FdSlot g_fd[APP_FD_COUNT];
 
 struct FsDir {
   DIR d;
+  bool rom;
+  u32 at;                       /* romfs:/ listing: the next entry */
+  char prefix[FS_NAME_MAX + 2]; /* the folder, "" or ending in "/" */
+  char last[FS_NAME_MAX];
 };
 
 bool app_fs_mount(void) {
@@ -44,8 +52,8 @@ bool app_fs_path(const char *in, char *out, size_t max) {
   const char *p = in;
   size_t n = 2;
 
-  if (!in || max < 4)
-    return false;
+  if (!in || max < 4 || app_romfs_path(in))
+    return false; /* romfs:/ is not on the card's file system */
   if (!strncmp(p, "sdmc:", 5))
     p += 5;
   else if (!strncmp(p, "sd:", 3))
@@ -128,8 +136,11 @@ static int fr_errno(FRESULT r) {
   }
 }
 
-/* Mounts and converts the path; 0 or a negative errno. */
+/* Mounts and converts the path; 0 or a negative errno. romfs:/ paths get
+ * EROFS: what comes here from them would change them. */
 static int prepare(const char *path, char *fp) {
+  if (app_romfs_path(path))
+    return -EROFS;
   if (!app_fs_mount())
     return -ENODEV;
   if (!app_fs_path(path, fp, PATH_MAX_FS))
@@ -142,17 +153,50 @@ static FdSlot *slot(int fd) {
   return fd >= 0 && fd < APP_FD_COUNT && g_fd[fd].used ? &g_fd[fd] : NULL;
 }
 
+static int free_slot(void) {
+  int i;
+  for (i = 0; i < APP_FD_COUNT && g_fd[i].used; i++)
+    ;
+  return i;
+}
+
+static int open_rom(const char *path, int flags) {
+  const char *file;
+  u32 base, size;
+  FRESULT r;
+  int i, e;
+  if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC)))
+    return -EROFS;
+  if ((e = app_romfs_locate(path, &file, &base, &size)) < 0)
+    return e;
+  if ((i = free_slot()) == APP_FD_COUNT)
+    return -EMFILE;
+  r = f_open(&g_fd[i].f, file, FA_READ);
+  if (r == FR_OK && (r = f_lseek(&g_fd[i].f, base)) != FR_OK)
+    f_close(&g_fd[i].f);
+  if (r != FR_OK)
+    return -fr_errno(r);
+  g_fd[i].used = g_fd[i].rom = true;
+  g_fd[i].append = false;
+  g_fd[i].base = base;
+  g_fd[i].size = size;
+  return APP_FD_FIRST + i;
+}
+
+/* A romfs:/ file's position in its own bytes. */
+static u32 rom_pos(FdSlot *s) { return (u32)f_tell(&s->f) - s->base; }
+
 int app_fs_open(const char *path, int flags) {
   char fp[PATH_MAX_FS];
   BYTE mode;
   FRESULT r;
-  int i, e = prepare(path, fp);
+  int i, e;
 
-  if (e)
+  if (app_romfs_path(path))
+    return open_rom(path, flags);
+  if ((e = prepare(path, fp)) != 0)
     return e;
-  for (i = 0; i < APP_FD_COUNT && g_fd[i].used; i++)
-    ;
-  if (i == APP_FD_COUNT)
+  if ((i = free_slot()) == APP_FD_COUNT)
     return -EMFILE;
   switch (flags & O_ACCMODE) {
   case O_RDONLY:
@@ -179,6 +223,7 @@ int app_fs_open(const char *path, int flags) {
   if ((flags & O_TRUNC) && !(flags & O_CREAT) && (mode & FA_WRITE))
     f_truncate(&g_fd[i].f);
   g_fd[i].used = true;
+  g_fd[i].rom = false;
   g_fd[i].append = (flags & O_APPEND) != 0;
   return APP_FD_FIRST + i;
 }
@@ -189,7 +234,7 @@ int app_fs_close(int fd) {
   if (!s)
     return -EBADF;
   r = f_close(&s->f);
-  s->used = false;
+  s->used = s->rom = false;
   return -fr_errno(r);
 }
 
@@ -197,7 +242,7 @@ void app_fs_close_all(void) {
   for (int i = 0; i < APP_FD_COUNT; i++)
     if (g_fd[i].used) {
       f_close(&g_fd[i].f);
-      g_fd[i].used = false;
+      g_fd[i].used = g_fd[i].rom = false;
     }
 }
 
@@ -207,6 +252,11 @@ int app_fs_read(int fd, void *buf, size_t n) {
   FRESULT r;
   if (!s)
     return -EBADF;
+  if (s->rom) {
+    u32 at = rom_pos(s), left = at < s->size ? s->size - at : 0;
+    if (n > left)
+      n = left;
+  }
   r = f_read(&s->f, buf, (UINT)n, &got);
   return r == FR_OK ? (int)got : -fr_errno(r);
 }
@@ -215,7 +265,7 @@ int app_fs_write(int fd, const void *buf, size_t n) {
   FdSlot *s = slot(fd);
   UINT put = 0;
   FRESULT r;
-  if (!s)
+  if (!s || s->rom)
     return -EBADF;
   if (s->append)
     f_lseek(&s->f, f_size(&s->f));
@@ -231,6 +281,16 @@ long app_fs_lseek(int fd, long off, int whence) {
   FRESULT r;
   if (!s)
     return -EBADF;
+  if (s->rom) {
+    pos = whence == SEEK_CUR ? (long long)rom_pos(s)
+          : whence == SEEK_END ? (long long)s->size
+                               : 0;
+    pos += off;
+    if (pos < 0 || pos > (long long)s->size)
+      return -EINVAL; /* read-only: nothing past the end to write into */
+    r = f_lseek(&s->f, (FSIZE_t)(s->base + (u32)pos));
+    return r == FR_OK ? (long)pos : -fr_errno(r);
+  }
   pos = whence == SEEK_CUR ? (long long)f_tell(&s->f)
         : whence == SEEK_END ? (long long)f_size(&s->f)
                              : 0;
@@ -254,9 +314,9 @@ int app_fs_fstat(int fd, void *out) {
   if (!s)
     return -EBADF;
   memset(st, 0, sizeof(*st));
-  st->st_mode = S_IFREG | 0666;
+  st->st_mode = s->rom ? (S_IFREG | 0444) : (S_IFREG | 0666);
   st->st_nlink = 1;
-  st->st_size = (off_t)f_size(&s->f);
+  st->st_size = (off_t)(s->rom ? s->size : f_size(&s->f));
   st->st_blksize = 512;
   return 0;
 }
@@ -266,9 +326,21 @@ int app_fs_stat(const char *path, void *out) {
   char fp[PATH_MAX_FS];
   FILINFO fno;
   FRESULT r;
-  int e = prepare(path, fp);
+  int e;
 
-  if (e)
+  if (app_romfs_path(path)) {
+    bool dir;
+    u32 size;
+    if ((e = app_romfs_stat(path, &dir, &size)) < 0)
+      return e;
+    memset(st, 0, sizeof(*st));
+    st->st_nlink = 1;
+    st->st_blksize = 512;
+    st->st_mode = dir ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+    st->st_size = (off_t)size;
+    return 0;
+  }
+  if ((e = prepare(path, fp)) != 0)
     return e;
   memset(st, 0, sizeof(*st));
   st->st_nlink = 1;
@@ -340,6 +412,8 @@ int app_fs_ftruncate(int fd, long len) {
   FRESULT r;
   if (!s)
     return -EBADF;
+  if (s->rom)
+    return -EINVAL; /* as for a file opened read-only */
   if (len < 0)
     return -EINVAL;
   at = f_tell(&s->f);
@@ -355,14 +429,18 @@ int app_fs_ftruncate(int fd, long len) {
 
 int app_fs_fsync(int fd) {
   FdSlot *s = slot(fd);
+  if (s && s->rom)
+    return 0;
   return s ? -fr_errno(f_sync(&s->f)) : -EBADF;
 }
 
 int app_fs_chdir(const char *path) {
   char fp[PATH_MAX_FS];
   FILINFO fno;
-  int e = prepare(path, fp);
-  if (e)
+  int e;
+  if (app_romfs_path(path))
+    return -ENOTSUP; /* the working folder is on the card */
+  if ((e = prepare(path, fp)) != 0)
     return e;
   if (!is_root(fp)) {
     FRESULT r = f_stat(fp, &fno);
@@ -392,9 +470,21 @@ int app_fs_mkdir(const char *path) {
 FsDir *fs_dir_open(const char *path) {
   char fp[PATH_MAX_FS];
   FsDir *d;
+  if (app_romfs_path(path)) {
+    d = calloc(1, sizeof(*d));
+    if (d && app_romfs_dir(path, d->prefix, sizeof(d->prefix)) < 0) {
+      free(d);
+      return NULL;
+    }
+    if (d)
+      d->rom = true;
+    return d;
+  }
   if (prepare(path, fp))
     return NULL;
   d = malloc(sizeof(*d));
+  if (d)
+    d->rom = false;
   if (d && f_opendir(&d->d, fp) != FR_OK) {
     free(d);
     d = NULL;
@@ -406,6 +496,8 @@ bool fs_dir_read(FsDir *dir, FsEntry *entry) {
   FILINFO fno;
   if (!dir || !entry)
     return false;
+  if (dir->rom)
+    return app_romfs_dir_next(dir->prefix, &dir->at, dir->last, entry);
   for (;;) {
     if (f_readdir(&dir->d, &fno) != FR_OK || !fno.fname[0])
       return false;
@@ -420,13 +512,18 @@ bool fs_dir_read(FsDir *dir, FsEntry *entry) {
 }
 
 void app_fs_dir_rewind(FsDir *dir) {
-  if (dir)
+  if (dir && dir->rom) {
+    dir->at = 0;
+    dir->last[0] = '\0';
+  } else if (dir) {
     f_rewinddir(&dir->d);
+  }
 }
 
 void fs_dir_close(FsDir *dir) {
   if (dir) {
-    f_closedir(&dir->d);
+    if (!dir->rom)
+      f_closedir(&dir->d);
     free(dir);
   }
 }
@@ -440,9 +537,21 @@ void *fs_read_file(const char *path, size_t *size) {
 
   if (size)
     *size = 0;
-  if (prepare(path, fp) || f_open(&f, fp, FA_READ) != FR_OK)
-    return NULL;
-  len = (u32)f_size(&f);
+  if (app_romfs_path(path)) {
+    const char *file;
+    u32 base;
+    if (app_romfs_locate(path, &file, &base, &len) < 0 ||
+        f_open(&f, file, FA_READ) != FR_OK)
+      return NULL;
+    if (f_lseek(&f, base) != FR_OK) {
+      f_close(&f);
+      return NULL;
+    }
+  } else {
+    if (prepare(path, fp) || f_open(&f, fp, FA_READ) != FR_OK)
+      return NULL;
+    len = (u32)f_size(&f);
+  }
   buf = malloc((size_t)len + 1);
   if (buf && (f_read(&f, buf, len, &got) != FR_OK || got != len)) {
     free(buf);
@@ -471,6 +580,16 @@ bool fs_write_file(const char *path, const void *data, size_t size) {
 
 static bool stat_of(const char *path, FILINFO *fno, bool *root) {
   char fp[PATH_MAX_FS];
+  if (app_romfs_path(path)) {
+    bool dir;
+    u32 size;
+    if (app_romfs_stat(path, &dir, &size) < 0)
+      return false;
+    *root = false;
+    fno->fattrib = dir ? AM_DIR : 0;
+    fno->fsize = size;
+    return true;
+  }
   if (prepare(path, fp))
     return false;
   *root = is_root(fp);

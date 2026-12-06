@@ -69,7 +69,8 @@ and devkitARM's newlib; `app_socket.c` and `app_dirent.c` add BSD sockets and
 build tool `sdk/aurcc.py` (which also builds Aurora Menu plugins with
 `sdk/include/aurora_amenu.h` and `sdk/runtime/amenu.ld`), `sdk/appbanner.py`
 (puts a banner in an app), `sdk/g3dconv.py` (turns glTF models and pictures
-into the 3D runtime's `.g3d` and `.g3t` files), examples in `sdk/examples/`,
+into the 3D runtime's `.g3d` and `.g3t` files), `sdk/romfs.py` (the files an
+app carries inside its `.bin`, read as `romfs:/`), examples in `sdk/examples/`,
 and tests: `sdk/tests/test_aurcc.py` for the tool, `sdk/tests/host/` for the
 runtime's code run on a PC against a model of the ARM11 core, and
 `sdk/tests/g3d/` for the 3D code run on a PC against a model of the PICA200. `cpu-stress/` is a CPU benchmark built both as an AuroraOS C

@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define AURORA_SDK_VERSION "1.8"
+#define AURORA_SDK_VERSION "1.9"
 
 #define AURORA_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
 
@@ -332,7 +332,14 @@ bool snd_available(void);
 /* Paths are on the SD card: "/Aurora/x.txt", "Aurora/x.txt", "sdmc:/..." and
  * "0:/..." all mean the same file, and "." and ".." work. The card is mounted
  * at the first use. fopen(), remove(), rename(), stat(), mkdir() and rmdir()
- * from the C library use these too. */
+ * from the C library use these too.
+ *
+ * From SDK 1.9, "romfs:/..." paths are files inside the app's own .bin, put
+ * there by aurcc.py from the app folder's romfs/ folder (or --romfs DIR).
+ * They read like any file, through these calls, the C library, <dirent.h>
+ * and the loaders (gfx_image_load(), snd_load(), g3d_model_load(),
+ * video_open_files(), ...), ignoring the case of A-Z as the card does; they cannot
+ * be written. */
 
 #define FS_NAME_MAX 256
 

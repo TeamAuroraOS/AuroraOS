@@ -45,6 +45,7 @@ typedef struct {
   /* One of these two is the source. */
   FIL file;
   int is_file;
+  uint32_t file_base; /* where the video starts in `file` (romfs:/) */
   char *url; /* where it is now, after any redirect */
   char *headers;
   uint64_t pos, size;
@@ -326,22 +327,32 @@ static bool track_head(Track *t, const u8 *p, uint32_t n) {
 
 static bool track_open_file(Track *t, const char *path) {
   char full[300];
+  const char *file = full;
+  u32 base = 0, size = 0;
   UINT got = 0;
   u8 *head = 0;
   bool ok = false;
-  if (!app_fs_mount() || !app_fs_path(path, full, sizeof(full))) {
+  bool rom = app_romfs_path(path);
+  if (!app_fs_mount() || (!rom && !app_fs_path(path, full, sizeof(full)))) {
     g_err = "the SD card could not be read";
     return false;
   }
-  if (f_open(&t->file, full, FA_READ) != FR_OK) {
+  if (rom && app_romfs_locate(path, &file, &base, &size) < 0) {
+    g_err = "the video is not in the app";
+    return false;
+  }
+  if (f_open(&t->file, file, FA_READ) != FR_OK ||
+      (rom && f_lseek(&t->file, base) != FR_OK)) {
     g_err = "the video file could not be opened";
     return false;
   }
   t->is_file = 1;
-  t->size = f_size(&t->file);
+  t->file_base = base;
+  t->size = rom ? size : f_size(&t->file);
   head = malloc(INIT_MAX);
-  if (head && f_read(&t->file, head, INIT_MAX, &got) == FR_OK && track_head(t, head, got))
-    ok = f_lseek(&t->file, (FSIZE_t)t->pos) == FR_OK;
+  if (head && f_read(&t->file, head, (UINT)(t->size < INIT_MAX ? t->size : INIT_MAX),
+                     &got) == FR_OK && track_head(t, head, got))
+    ok = f_lseek(&t->file, (FSIZE_t)(base + t->pos)) == FR_OK;
   free(head);
   if (!ok)
     g_err = "that file is not a fragmented MP4 of H.264 or AAC";
@@ -599,9 +610,14 @@ static bool pump_file(Track *t, int32_t ahead_of) {
     return track_drain(t);
   if (t->done || t->last_pts - ahead_of >= AHEAD_MS)
     return true;
-  if (f_read(&t->file, t->buf, READ_CHUNK, &got) != FR_OK) {
-    g_err = "the video file could not be read";
-    return false;
+  {
+    /* Up to the video's end: in romfs:/ other files follow it. */
+    uint64_t left = t->pos < t->size ? t->size - t->pos : 0;
+    if (f_read(&t->file, t->buf, (UINT)(left < READ_CHUNK ? left : READ_CHUNK),
+               &got) != FR_OK) {
+      g_err = "the video file could not be read";
+      return false;
+    }
   }
   if (!got) {
     t->done = 1;
@@ -754,7 +770,7 @@ static void track_seek(Track *t, int32_t ms) {
   t->buf_off = t->buf_len = 0;
   fmp4_reset(&t->d);
   if (t->is_file)
-    f_lseek(&t->file, (FSIZE_t)t->pos);
+    f_lseek(&t->file, (FSIZE_t)(t->file_base + t->pos));
 }
 
 bool video_seek(int32_t ms) {

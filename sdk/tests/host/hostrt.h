@@ -10,5 +10,7 @@ extern uint32_t g_host_lid_us;
 void host_frames(uint32_t n);
 /* A FatFs RAM disk of `mb` MB, formatted FAT32 and mounted as 0:. */
 void host_ramdisk(uint32_t mb);
+/* What app_path() says: the app's own file (default /Aurora/Apps/C/Test.bin). */
+extern const char *g_host_app_path;
 
 #endif

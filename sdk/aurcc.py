@@ -2,12 +2,15 @@
 
     python sdk/aurcc.py build main.c -o Hello.bin --icon hello.icon
     python sdk/aurcc.py build sdk/examples/hello      # every .c in a folder
+    python sdk/aurcc.py build MyGame --romfs assets    # files inside the app
     python sdk/aurcc.py new MyApp                      # start a project
     python sdk/aurcc.py version
 
 Sources are compiled with AuroraOS's ARM9 flags and linked with the SDK
 runtime (sdk/runtime), the OS code it reuses (src/) and devkitARM's newlib,
-then packed as an AURC app (a C app) for SD:/Aurora/Apps/C. Needs devkitARM's
+then packed as an AURC app (a C app) for SD:/Aurora/Apps/C, with any files
+for romfs:/ after it (an app folder's romfs/ folder, or --romfs; see
+sdk/romfs.py). Needs devkitARM's
 arm-none-eabi-gcc on PATH and Python 3.8+.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-__version__ = "1.2"
+__version__ = "1.3"
 
 SDK_DIR = Path(__file__).resolve().parent
 AURORA_ROOT = SDK_DIR.parent
@@ -49,7 +52,8 @@ RUNTIME_SOURCES = [RUNTIME_DIR / n for n in (
     "app_start.s", "app_main.c", "app_gfx.c", "app_console.c", "app_hid.c",
     "app_sound.c", "app_cam.c", "app_fs.c", "app_sys.c", "app_syscalls.c",
     "app_net.c", "app_socket.c", "app_dirent.c", "app_g3d.c",
-    "app_g3d_model.c", "app_g3d_gltf.c", "app_g3d_world.c", "app_cgltf.c")]
+    "app_g3d_model.c", "app_g3d_gltf.c", "app_g3d_world.c", "app_cgltf.c",
+    "app_romfs.c")]
 # The OS's own code: drawing, GPU presents, touch, the timer, I2C (HOME, the
 # clock, the battery), FatFs and the SD driver, images, WAV, the crash screen,
 # the network (AppNet.c, with the join's request and WPA2 key, and HTTPS:
@@ -311,7 +315,8 @@ def collect_sources(inputs: list) -> tuple:
         p = Path(item)
         if p.is_dir():
             found = sorted([*p.rglob("*.c"), *p.rglob("*.s")])
-            found = [f for f in found if "build" not in f.relative_to(p).parts]
+            found = [f for f in found
+                     if not {"build", "romfs"} & set(f.relative_to(p).parts)]
             if not found:
                 raise BuildError(f"no .c files in {p}")
             sources += found
@@ -372,7 +377,9 @@ def build(inputs: list, output: Path | None, *, icon: Path | None = None,
           opt: str = "2", magic: str = "AURC", rebuild: bool = False,
           video: bool = False, verbose: bool = False,
           banner: Path | None = None, allow_modding: bool = True,
-          amenu: bool = False) -> Path:
+          amenu: bool = False, romfs_dir: Path | None | bool = None) -> Path:
+    """romfs_dir: the folder whose files the app reads as romfs:/; None
+    takes an app folder's romfs/ folder when there is one, False none."""
     if amenu:
         return build_amenu(inputs, output, build_dir=build_dir, cflags=cflags,
                            opt=opt, verbose=verbose)
@@ -386,6 +393,18 @@ def build(inputs: list, output: Path | None, *, icon: Path | None = None,
     if output is None:
         output = Path(stem + ".bin")
     name = safe_name(output.stem)
+    if romfs_dir is None and first.is_dir() and (first / "romfs").is_dir():
+        romfs_dir = first / "romfs"
+    sys.path.insert(0, str(SDK_DIR))
+    import romfs
+    pack = None
+    if romfs_dir:
+        try:
+            pack = romfs.make_from_folder(Path(romfs_dir))
+        except romfs.RomfsError as e:
+            raise BuildError(f"romfs: {e}")
+        if not romfs.read(pack):
+            pack = None  # an empty folder: nothing to carry
 
     runtime = runtime_objects(build_dir, rebuild, verbose)
 
@@ -429,11 +448,13 @@ def build(inputs: list, output: Path | None, *, icon: Path | None = None,
             image = appbanner.embed(image, Path(banner).read_bytes())
         except ValueError as e:
             raise BuildError(f"{banner}: {e}")
+    image = romfs.attach(image, pack)
     output.write_bytes(image)
 
     end = bss_end(elf)
     print(f"Built {output} ({len(image):,} bytes"
-          + (f"; uses memory to {end:#010x}" if end else "") + ")")
+          + (f"; uses memory to {end:#010x}" if end else "")
+          + (f"; romfs: {romfs.summary(pack)}" if pack else "") + ")")
     return output
 
 
@@ -682,7 +703,8 @@ def cmd_build(a) -> int:
               + (a.cflags.split() if a.cflags else []),
               opt=a.opt, magic=a.magic, rebuild=a.rebuild, video=a.video,
               verbose=a.verbose, banner=Path(a.banner) if a.banner else None,
-              allow_modding=a.allow_modding, amenu=a.amenu)
+              allow_modding=a.allow_modding, amenu=a.amenu,
+              romfs_dir=False if a.no_romfs else (Path(a.romfs) if a.romfs else None))
     except BuildError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -735,6 +757,11 @@ def main(argv=None) -> int:
                                   "(default: a folder's *.icon, else a C)")
     b.add_argument("--banner", help="a BNR Studio .bnr banner to carry inside "
                                     "the app, after its colour icon (one file)")
+    b.add_argument("--romfs", metavar="DIR",
+                   help="a folder of files to carry inside the app, read as "
+                   "romfs:/ (default: the app folder's romfs/ folder, if any)")
+    b.add_argument("--no-romfs", action="store_true",
+                   help="carry no files, even with a romfs/ folder")
     b.add_argument("-I", dest="include", action="append", default=[],
                    help="add an include folder")
     b.add_argument("-D", dest="define", action="append", default=[],

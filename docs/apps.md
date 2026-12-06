@@ -326,6 +326,25 @@ the same structure size and build date; any other build parses the banner
 again and rewrites the file. A cache file that fails to read part-way no
 longer leaves the banner marked loaded (fixed 2026-11-26).
 
+### Files inside a C app (romfs)
+
+A C app (SDK 1.9) can carry files of its own at the very end of its
+container, after the payload and any AIC1 icon and banner, which it reads as
+`romfs:/` paths ([`sdk/README.md`](../sdk/README.md#files-inside-the-app-romfs)):
+
+```
+header (36) | ARM9 payload | [AIC1 icon (2,056) | [BNR banner]] | 0-15 zero bytes
+| "AROM" pack: directory, names, files | footer (16): pack size, gap, "ROMFSEND"
+```
+
+`sdk/aurcc.py` packs an app folder's `romfs/` folder (`--romfs DIR`), and
+`sdk/romfs.py` lists, extracts, replaces or removes the files in a built app;
+the format is described at its top. The OS reads none of it: the loader copies
+the payload alone, the icon and banner are found from the payload's end as
+before, and `appbanner.py` keeps the pack when it adds or removes a banner.
+The app's runtime (`sdk/runtime/app_romfs.c`) finds the pack from the footer
+of its own file (`app_path()`) and reads files from it through FatFs.
+
 ## Returning to the home menu (HOME button)
 
 Pressing **HOME** in an app returns to the Home Menu instantly. Because an app

@@ -33,20 +33,27 @@ bool snd_available(void) {
 
 int snd_load(const char *path) {
   char fpath[FS_NAME_MAX + 8];
+  const char *file = fpath;
+  u32 base = 0, len = 0xFFFFFFFFu; /* the WAV's bytes in `file` */
   WavInfo info;
   Sound *s;
   u32 at;
 
-  if (g_count >= SOUNDS || !snd_available() || !app_fs_mount() ||
-      !app_fs_path(path, fpath, sizeof(fpath)))
+  if (g_count >= SOUNDS || !snd_available() || !app_fs_mount())
     return -1;
+  if (app_romfs_path(path)) {
+    if (app_romfs_locate(path, &file, &base, &len) < 0)
+      return -1;
+  } else if (!app_fs_path(path, fpath, sizeof(fpath))) {
+    return -1;
+  }
   at = (g_used + 3u) & ~3u;
   if (at >= AUDIO_PCM_MAX)
     return -1;
   /* Above 32 kHz a file loads at half its rate: half the pool, and the CSND
    * output is no finer than that anyway. */
-  if (wav_load(fpath, (u8 *)(AUDIO_PCM_ADDR + at), AUDIO_PCM_MAX - at, 1,
-               &info) != WAV_OK)
+  if (wav_load_range(file, base, len, (u8 *)(AUDIO_PCM_ADDR + at),
+                     AUDIO_PCM_MAX - at, 1, &info) != WAV_OK)
     return -1;
   os_cache_sync();
 

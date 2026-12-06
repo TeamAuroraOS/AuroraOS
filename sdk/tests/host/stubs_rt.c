@@ -11,6 +11,9 @@ bool g_app_leaving;
 uint32_t g_host_lid_us;
 uint32_t g_host_waiting_calls;
 
+const char *g_host_app_path = "/Aurora/Apps/C/Test.bin";
+const char *app_path(void) { return g_host_app_path; }
+
 bool app_from_home(void) { return true; }
 bool app_home_pressed(void) { return false; }
 void app_hid_home_menu_poll(void) {}

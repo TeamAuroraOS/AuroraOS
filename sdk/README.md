@@ -172,6 +172,51 @@ Paths may be written `/Aurora/x.txt`, `Aurora/x.txt`, `sdmc:/Aurora/x.txt` or
 `0:/Aurora/x.txt`; `.` and `..` work. The card is FAT, so names are
 case-insensitive.
 
+### Files inside the app (romfs:/)
+
+New in SDK 1.9. An app can carry its pictures, sounds, models, levels and
+text inside its own `.bin`, so the one file is the whole app: copying it, or
+installing it from aShop, brings everything with it. Put the files in a
+folder called `romfs` in the app's folder and build as usual; `aurcc.py`
+packs it in (or use `--romfs DIR`, and `--no-romfs` to leave it out). The app
+reads them as `romfs:/` paths:
+
+```
+MyGame/
+  main.c
+  romfs/
+    level1.g3d
+    sounds/jump.wav
+```
+
+```c
+G3dModel *level = g3d_model_load("romfs:/level1.g3d");
+int jump = snd_load("romfs:/sounds/jump.wav");
+FILE *f = fopen("romfs:/text/intro.txt", "r");
+```
+
+Every way of reading a file takes them: the `fs_` calls, the C library's
+`fopen()`, `stat()` and `opendir()`, and the loaders (`gfx_image_load()`,
+`snd_load()`, `g3d_model_load()` and `g3d_texture_load()`,
+`video_open_files()`).
+A `.gltf` finds its `.bin` and pictures beside it in `romfs:/` as it does on
+the card. Names ignore the case of A-Z, as the card's do, and `.` and `..`
+work. `romfs:/` cannot be written (`EROFS`): saves still go in `app_dir()`,
+and the working folder stays on the card.
+
+Nothing is loaded up front: the first `romfs:/` path reads the list of files
+(16 bytes a file, plus the names), and each file's bytes come straight from
+the card as they are read, through a FatFs handle on the app's own file, so a
+big pack costs no memory until it is used.
+
+`py sdk/romfs.py list Game.bin` shows what an app carries; `extract`, `set`
+and `strip` copy the files out, replace them and take them out without a
+rebuild. The format is at the top of [`romfs.py`](romfs.py): the files come
+after the app's code, colour icon and banner, with a footer at the very end,
+so `appbanner.py` can still add or take out a banner, and the OS, which reads
+none of it, starts the app as before. An app built with an older SDK cannot
+read `romfs:/`.
+
 ### The network
 
 Apps reach the internet over the Wi-Fi network saved in Settings > Wi-Fi, by
@@ -642,8 +687,8 @@ py sdk/aurcc.py build SOURCES... [-o APP.bin] [options]
 ```
 
 `SOURCES` are `.c` (and `.s`) files, or folders: a folder brings every `.c`
-inside it, at any depth (except folders named `build`), and its first
-`*.icon` as the icon. Without `-o` the app is named after the first source or
+inside it, at any depth (except folders named `build` and `romfs`), and its
+first `*.icon` as the icon. Without `-o` the app is named after the first source or
 folder.
 
 | Option | |
@@ -655,6 +700,8 @@ folder.
 | `--cflags "..."` | other compiler flags |
 | `--magic AUR1` | an `AUR1` container instead of `AURC`, for an OS from before `AURC` (Beta v0.1.4 and earlier), which refuses `AURC` ("Not an AUR1 app") |
 | `--magic AOS1` | an `AOS1` container, to boot as `AURORAOS.BIN` from the launcher |
+| `--romfs DIR` | carry DIR's files inside the app, read as `romfs:/` ([Files inside the app](#files-inside-the-app-romfs)); without it an app folder's `romfs/` folder is used when there is one |
+| `--no-romfs` | carry no files, even with a `romfs/` folder |
 | `--banner FILE` | append a BNR Studio `.bnr` 3D banner (and its AIC1 colour icon) through `sdk/appbanner.py`; see [`docs/apps.md`](../docs/apps.md), "Colour icons and 3D banners" |
 | `--video` | link the video engine ([Video](#video)) |
 | `--amenu` | build an Aurora Menu plugin instead of an app ([Aurora Menu plugins](#aurora-menu-plugins)) |
@@ -687,6 +734,7 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 | [`examples/bricks`](examples/bricks/main.c) | a breakout game: D-pad, circle pad or touch; the best score saved through `atexit()`; optional `paddle.wav`, `brick.wav`, `lost.wav` |
 | [`examples/net`](examples/net/main.c) | the network: joins with a spinner from `net_on_wait()`, fetches a page (A), pings a host (Y), downloads the page into its data folder (X) |
 | [`examples/system_menu`](examples/system_menu/main.c) | checks L + Down + Select while the app uses Down and Select for gameplay |
+| [`examples/romfs_demo`](examples/romfs_demo/main.c) | files inside the app: a picture, a sound and text from its `romfs/` folder, read through `romfs:/` with `opendir()`, `fopen()`, `fs_read_file()`, `gfx_image_load()` and `snd_load()`; the bottom screen says which worked |
 | [`examples/sockets`](examples/sockets/main.c) | BSD sockets and `<dirent.h>`: a page over a TCP socket (A), the time from an NTP server over UDP (X), the data folder through `scandir()` (Y) |
 | [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, lit by a light that circles them, labels that follow them, a map drawn into a render target, stereoscopic 3D; a `model.g3d` or `model.glb` in its data folder is shown too, playing its first clip ([3D](#3d)) |
 | [`examples/walker3d`](examples/walker3d/main.c) | a third-person character: walks, runs and jumps around a level with collision, its clips following what it does, with a camera the C-stick turns that stays out of walls; `level` and `player` (`.g3d` or `.glb`) from its data folder replace the built-in boxes |
@@ -764,7 +812,9 @@ go to framebuffer A by the CPU while a `net_on_wait()` handler runs, sounds
 are dropped, and leaving waits for the call.
 
 **System calls** for newlib are in `runtime/app_syscalls.c`: file descriptors
-0-2 are the console, 3 to 18 are FatFs files (`runtime/app_fs.c`), 19 to 26
+0-2 are the console, 3 to 18 are FatFs files (`runtime/app_fs.c`; a
+`romfs:/` file is one of them, kept to its bytes of the app's file by
+`runtime/app_romfs.c`), 19 to 26
 sockets (`runtime/app_socket.c`), `_sbrk` hands out the heap, and the locks do
 nothing (one thread). The socket code is reached through a table the first
 `socket()` fills in, so an app that makes none does not link it.
@@ -823,6 +873,7 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_hid.c` | buttons, touch (with the user's calibration), the circle pad, the New 3DS's C-stick, ZL and ZR |
 | `runtime/app_sound.c` | WAV loading and the core's voices |
 | `runtime/app_fs.c` | paths, the file descriptor table, `fs_` functions |
+| `runtime/app_romfs.c` | `romfs:/`: the files inside the app, found from the footer at the end of its `.bin` |
 | `runtime/app_sys.c` | time, the clock, battery, the user's settings, power |
 | `runtime/app_net.c` | the network: `net_` and `http_` over `src/os/AppNet.c`, CPU presents while a call waits |
 | `runtime/app_socket.c` | BSD sockets, `poll`, `select`, `fcntl`, `ioctl`, `getaddrinfo` and the address helpers |
@@ -838,6 +889,7 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_syscalls.c` | newlib's system calls, `assert`, `abort` |
 | `aurcc.py` | the build tool |
 | `g3dconv.py` | turns glTF models and pictures into `.g3d` and `.g3t` files |
+| `romfs.py` | the files an app carries for `romfs:/`: the format, and `list`, `extract`, `set`, `strip` |
 
 ## Video
 

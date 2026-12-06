@@ -116,6 +116,16 @@ const char *app_fs_getcwd(void);
 void app_fs_dir_rewind(FsDir *dir);
 void app_fs_close_all(void);
 
+/* romfs:/, the files inside the app (app_romfs.c). Each returns 0 or a
+ * negative errno. */
+bool app_romfs_path(const char *path); /* starts "romfs:" */
+int app_romfs_stat(const char *path, bool *dir, u32 *size);
+/* The app's file (a FatFs path) and where `path`'s bytes are in it. */
+int app_romfs_locate(const char *path, const char **file, u32 *base, u32 *size);
+/* A folder's listing: its prefix for app_romfs_dir_next() ("" or "x/"). */
+int app_romfs_dir(const char *path, char *prefix, size_t max);
+bool app_romfs_dir_next(const char *prefix, u32 *at, char *last, FsEntry *out);
+
 /* The ARM9 timer as 64 bits; wall-clock time is built on this. */
 u64 app_raw_ticks64(void);
 /* App time: the same, less the time the lid was closed. */

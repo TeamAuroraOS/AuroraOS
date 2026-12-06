@@ -1,0 +1,2 @@
+This text is inside the app's .bin, read through romfs:/.
+Copying the one .bin file copies these files with it.

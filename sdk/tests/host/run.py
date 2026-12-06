@@ -29,6 +29,8 @@ SOURCES = [
     "sdk/runtime/app_dirent.c",
     "sdk/runtime/app_net.c",
     "sdk/runtime/app_fs.c",
+    "sdk/runtime/app_romfs.c",
+    "src/wavload.c",
     "src/os/AppNet.c",
     "src/os/WiFiTcp.c",
     "src/os/WiFiUdp.c",
@@ -127,6 +129,30 @@ def prepare() -> None:
                             "#include <limits.h>")
     (inc / "sys" / "dirent.h").write_bytes(dirent.encode("ascii"))
     (inc / "dirent.h").write_bytes(b"#include <sys/dirent.h>\n")
+    romfs_fixture(BUILD / "romfs_test.bin")
+
+
+def romfs_fixture(out: Path) -> None:
+    """An app with a colour icon and a romfs pack made by sdk/romfs.py, for
+    test_romfs.c: the files it holds are the test's expectations."""
+    import struct
+    sys.path.insert(0, str(ROOT / "sdk"))
+    import romfs
+    big = bytes((i * 7 + (i >> 8)) & 0xFF for i in range(70000))
+    level = bytes((i * 13) & 0xFF for i in range(5000))
+    pcm = bytes((i * 3) & 0xFF for i in range(400))  # 8-bit mono
+    wav = (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE" +
+           b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 8000, 1, 8) +
+           b"data" + struct.pack("<I", len(pcm)) + pcm)
+    pack = romfs.make([("hello.txt", b"Hello from romfs\n"),
+                       ("Models/Level.g3d", level), ("big.bin", big),
+                       ("empty.txt", b""), ("a/b.txt", b"b"),
+                       ("a/b/c.txt", b"cc"), ("sounds/beep.wav", wav)])
+    payload = b"\0" * 300
+    app = (b"AURC" + struct.pack("<8I", 36, len(payload), 0x22000000,
+                                 0x22000000, 0, 0, 0, 0) + payload +
+           b"AIC1" + b"\0" * 2052)
+    out.write_bytes(romfs.attach(app, pack))
 
 
 def mp(p) -> str:
@@ -138,6 +164,7 @@ def mp(p) -> str:
 def env() -> dict:
     e = dict(os.environ)
     e["PATH"] = str(MSYS_BIN) + os.pathsep + e.get("PATH", "")
+    e["ROMFS_FIXTURE"] = str(BUILD / "romfs_test.bin")
     tmp = BUILD / "tmp"
     tmp.mkdir(exist_ok=True)
     for k in ("TMP", "TEMP", "TMPDIR"):

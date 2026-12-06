@@ -25,6 +25,10 @@ typedef struct {
  * sample pairs. */
 WavResult wav_load(const char *path, u8 *dst, u32 max, int halve,
                    WavInfo *info);
+/* The same for a WAV stored as `len` bytes from `base` in the file `path`
+ * (a C app's romfs:/ file, inside its .bin). */
+WavResult wav_load_range(const char *path, u32 base, u32 len, u8 *dst,
+                         u32 max, int halve, WavInfo *info);
 
 const char *wav_error(WavResult r);
 

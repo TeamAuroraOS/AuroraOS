@@ -4,6 +4,9 @@ import struct
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import romfs  # noqa: E402  (an app's files for romfs:/ come last; kept)
+
 CREDIT = b'Cracko298\x00\x02\x98'
 SEED = binascii.crc32(b'Cracko298')
 ICON_BYTES = 2056
@@ -45,18 +48,27 @@ def split_app(app):
     return app[:end], icon
 
 
+def _pack(app):
+    try:
+        return romfs.split(app)
+    except romfs.RomfsError as e:
+        raise ValueError(str(e))
+
+
 def embed(app, bnr, keep_app_icon=False):
     banner_icon = check_banner(bnr)
+    app, pack = _pack(app)
     payload, app_icon = split_app(app)
     icon = app_icon if keep_app_icon and app_icon else (banner_icon or app_icon)
     if icon is None:
         raise ValueError('neither the app nor the banner has an Aurora colour icon (AIC1)')
-    return payload + icon + bnr
+    return romfs.attach(payload + icon + bnr, pack)
 
 
 def strip(app):
+    app, pack = _pack(app)
     payload, icon = split_app(app)
-    return payload + (icon or b'')
+    return romfs.attach(payload + (icon or b''), pack)
 
 
 def main(argv=None):
@@ -80,9 +92,11 @@ def main(argv=None):
         return 1
     dest = Path(a.output or a.app)
     dest.write_bytes(out)
-    payload, _ = split_app(out)
-    extra = len(out) - len(payload)
-    print(f'{dest}: {len(out):,} bytes ({len(payload):,} app, {extra:,} icon and banner)')
+    head, pack = _pack(out)
+    payload, _ = split_app(head)
+    extra = len(head) - len(payload)
+    print(f'{dest}: {len(out):,} bytes ({len(payload):,} app, {extra:,} icon and banner'
+          + (f', {len(out) - len(head):,} romfs' if pack else '') + ')')
     return 0
 
 
