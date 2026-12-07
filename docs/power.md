@@ -225,8 +225,9 @@ tried: `systemctl status core11` and `cores`, Wi-Fi, and the switch.
 
 ## Autoboot (Beta 8)
 
-**Settings > Autoboot** (off by default) saves byte 55 of `USER.dat`. The
-firm (`src/main.c`, `Aurora.firm`) reads it at start (`read_autoboot_flag()`,
+**Settings > Autoboot** in the AuroraOS Home Menu (off by default) saves byte
+55 of `USER.dat`. The firm (`src/main.c`, `Aurora.firm`) reads it at start
+(`read_autoboot_flag()`,
 up to four tries to mount the card): when it is on, the firm shows only the
 Aurora logo on a black top screen and starts `AURORAOS.BIN` without its menu
 or progress screen (`boot_aurora_ex(1)`). Holding **A** through the first
@@ -242,6 +243,24 @@ Not Found", "Couldn't Start AuroraOS") and **START** shows the details (stage,
 FatFs code, sizes and addresses). The SD card and FatFs tests that START and
 SELECT used to open are no longer reachable (`ui_sd_test()` and
 `ui_fs_test()` are still in the file).
+
+### Starting Aurora with Power alone
+
+If the console uses [boot9strap](https://github.com/SciresM/boot9strap#boot9strap),
+it loads `boot.firm` from the root of the SD card. Setting AuroraOS's Autoboot
+option also skips Aurora's own startup menu once `Aurora.firm` is loaded.
+
+1. Start AuroraOS through Luma3DS first. In the AuroraOS Home Menu, open
+   **Settings**, turn **Autoboot** on, then shut down the console.
+2. On a computer, back up the SD card's existing `boot.firm` so you can
+   restore Luma3DS.
+3. Copy `Aurora.firm` to the root of the card as `boot.firm`. Keep
+   `AURORAOS.BIN` at the root alongside it.
+4. Reinsert the card and press **POWER**.
+
+If Aurora fails to start, or you want to return to the regular 3DS HOME Menu,
+restore Luma3DS's original file to `SD:/boot.firm` on a computer. This setup
+only changes files on the SD card.
 
 ## The firm's frames and animations
 
