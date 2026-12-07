@@ -18,8 +18,9 @@ works is in [`docs/features.md`](docs/features.md).
 
 ## How to install
 
-- Copy `Aurora.firm` to `SD:/luma/payloads/`
-- Copy `AURORAOS.BIN` to the root of the SD card
+- Copy `Aurora.firm` to `SD:/luma/payloads/Aurora.firm`. Create the `payloads`
+  folder inside `luma` if needed.
+- Copy `AURORAOS.BIN` to `SD:/AURORAOS.BIN`, alongside the `luma` folder.
 - Copy `Aurora/assets.pak` to `SD:/Aurora/assets.pak` (optional: without it the
   UI falls back to its built-in icons and font)
 
@@ -55,9 +56,26 @@ Settings > Wi-Fi, Aurora offers to copy it from the system NAND (read only) to
 
 ## How to open
 
-- Make sure [loading custom firms](https://wiki.hacks.guide/wiki/3DS:Luma3DS/Configuration#Enable_loading_external_FIRMs_and_modules) is enabled
-- With the system off, hold `START` while booting
-- Select `Aurora`, then `Boot Aurora`
+1. With the system powered off, hold **START** and press **POWER**.
+2. If the Luma3DS payload list appears, select **Aurora**. Luma3DS skips the
+   list when Aurora is the only payload.
+3. Select **Start** in Aurora's startup menu.
+
+### Skip the startup menus
+
+After starting AuroraOS once, open **Settings > Autoboot** from the AuroraOS
+Home Menu and turn it on. Aurora will then open the Home Menu as soon as its
+firmware starts. Hold **A** while the Aurora logo appears to open the startup
+menu again.
+
+- **Hold X while powering on.** Rename `SD:/luma/payloads/Aurora.firm` to
+  `SD:/luma/payloads/x_Aurora.firm` if **X** is free. Powering on without **X**
+  still starts the regular 3DS HOME Menu.
+- **Press Power alone.** On a console using boot9strap, you can make Aurora
+  the default by changing the SD card's `boot.firm`. Follow the
+  [boot9strap setup and restore steps](docs/power.md#starting-aurora-with-power-alone).
+
+See [Luma3DS payload shortcuts](https://github.com/LumaTeam/Luma3DS#basic-usage).
 
 ## Controls
 
