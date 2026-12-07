@@ -60,6 +60,8 @@ Settings > Wi-Fi, Aurora offers to copy it from the system NAND (read only) to
 2. If the Luma3DS payload list appears, select **Aurora**. Luma3DS skips the
    list when Aurora is the only payload.
 3. Select **Start** in Aurora's startup menu.
+>[!NOTE]
+> Make sure [Loading Custom Firms](https://wiki.hacks.guide/wiki/3DS:Luma3DS/Configuration#Enable_loading_external_FIRMs_and_modules) is enabled.
 
 ### Skip the startup menus
 
