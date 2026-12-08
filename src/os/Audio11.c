@@ -224,6 +224,16 @@ void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate
   dsb();
 }
 
+/* Where the stream's left channel is reading, as a physical address, or 0
+ * when it is not playing (core 158). While a channel plays, its address
+ * register reads back the address of the sample being fetched, which is how
+ * the CSND module reports a channel's position (3dbrew, CSND Shared Memory).
+ * CSND's clock and the core's are not the same clock, so this, not the time,
+ * is where the stream is. */
+uint32_t audio11_stream_pos(void) {
+  return stream_on ? MMIO32(CSND_CH_SAD(STREAM_L)) : 0u;
+}
+
 /* The stream's volume as it plays (VideoMail.audio_live_vol, core 157): only
  * the volume registers, so the channels carry on where they are. */
 void audio11_stream_volume(uint32_t vol) {

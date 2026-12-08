@@ -15,6 +15,8 @@
  * stream's two voices while it plays: what an app's music (SDK 1.11,
  * sdk/runtime/app_music.c) uses for fades and pauses. */
 #define AUDIO_MUSIC_VERSION 157
+/* The first core that publishes audio_pos: where CSND is in the stream. */
+#define AUDIO_POS_VERSION 158
 
 /* Strongly ordered for every ARM11 core, so it needs no cache handling there. */
 #define VIDEO_MAIL_ADDR 0x233E8000u
@@ -37,6 +39,11 @@ typedef struct {
    * volume as they play, whenever it changes; zero is ignored. A new
    * audio_seq takes it up again after audio_vol. */
   volatile uint32_t audio_live_vol;
+  /* Core 158: the physical address the stream's left channel is reading,
+   * every pass while it plays (0 when it is not), written just before
+   * now_us. CSND's clock is not core 0's, so over minutes this, not the
+   * time, says where the stream has got to. */
+  volatile uint32_t audio_pos;
 } VideoMail;
 
 #define VIDEO_LIVE_VOL 0x80000000u

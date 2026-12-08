@@ -378,7 +378,7 @@ Everything is declared, with comments, in
 | Console | `printf` and stdout/stderr, `con_init`, `con_clear`, `con_color`, `con_move`, `con_cols`, `con_rows`; ANSI `ESC[2J`, `ESC[K`, `ESC[row;colH` and colours |
 | Input | `hid_scan`, `hid_keys_down`, `hid_keys_held`, `hid_keys_up`, `hid_wait`, `hid_touch_held`/`down`/`up`, `hid_touch_x`/`y`, `hid_touch_in`, `hid_cpad`, `hid_cstick`, `hid_cstick_present`; `KEY_A` ... `KEY_Y`, `KEY_ZL`, `KEY_ZR`, `KEY_TOUCH`, `KEY_CPAD_*`, `KEY_CSTICK_*` |
 | Sound | `snd_load` (WAV), `snd_play`, `snd_play_volume`, `snd_music`, `snd_music_volume`, `snd_stop_music`, `snd_stop_sounds`, `snd_unload_all`, `snd_available` |
-| Music (streamed) | `music_play`, `music_play_once`, `music_stop`, `music_pause`, `music_resume`, `music_paused`, `music_playing`, `music_volume`, `music_get_volume`, `music_fade`, `music_fade_out`, `music_position`, `music_length`, `music_seek`, `music_loop`, `music_update`, `music_error`, `music_available`, `music_instant` ([Music](#music)) |
+| Music (streamed) | `music_play`, `music_play_once`, `music_stop`, `music_pause`, `music_resume`, `music_paused`, `music_playing`, `music_volume`, `music_get_volume`, `music_fade`, `music_fade_out`, `music_position`, `music_length`, `music_seek`, `music_loop`, `music_update`, `music_error`, `music_available`, `music_instant`, `MusicStats`, `music_stats` ([Music](#music)) |
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
 | 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`, `g3d_debug_view`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
@@ -780,11 +780,20 @@ play over it. `snd_stop_sounds()` and `snd_unload_all()` leave it playing.
 A video uses the same two voices, so starting one stops the music.
 
 **The core**: music needs core 125 or later, whose sound stream it uses (the
-one video plays through). From core 157 the core also sets the music's
-volume as it plays, so fades and pauses are immediate, and keeps effects off
-its two voices; on an older core the volume goes into the samples as they
-are decoded, so a change is heard as far ahead as they have been decoded,
-up to two seconds. `music_instant()` says which.
+one video plays through), and is best from core 158, which says where the
+sound hardware (CSND) is reading. CSND keeps its own time: on a console,
+working its position out from the core's clock drifted until the music
+crackled and then died within a minute, so from core 158 the runtime
+follows CSND's address instead (checking each second that it moves as it
+should, and going back to the clock if not). On an older core it goes by the
+clock, and every song starts the stream afresh so the drift does not carry
+over. From core 157 the core also sets the music's volume as it plays, so
+fades and pauses are immediate, and keeps effects off its two voices; on an
+older core the volume goes into the samples as they are decoded, so a change
+is heard as far ahead as they have been decoded, up to two seconds.
+`music_instant()` says which. `music_stats()` says how the music is keeping
+time: CSND's address or the clock, how far apart they are, and how many
+times CSND overtook what was decoded.
 
 **Stalls**: about two seconds are decoded ahead, so a slow frame, or a load
 of up to two seconds between `app_loop()` calls, is not heard. A longer one
@@ -1062,10 +1071,13 @@ the 8x8 font is drawn into a 128 x 64 texture.
 video (`Video11.c`, `Audio11.c`'s `audio11_stream()`): two looping rings of
 16-bit samples, one a side, on voices 6 and 7, started through `VideoMail`
 (`include/video.h`) without a command. Its rings come from the heap, 256 KB
-each (4 s at 32,728 Hz). CSND's position cannot be read, so where it has got
-to comes from core 0's clock in the mail and the rate CSND really runs at for
-that divider, as the video engine works it out. At every `app_loop()` the
-runtime silences what has been played and decodes ahead, up to two seconds:
+each (4 s at 32,728 Hz). Where CSND has got to comes from core 158's
+`audio_pos`, the address its left channel is reading, with core 0's clock
+only to count laps of the rings over a long stall; on older cores, or if the
+address does not move as the clock does, from the clock and the rate CSND
+should run at for that divider. At every `app_loop()` the runtime silences
+what was played until 4,096 samples before CSND and decodes ahead, up to two
+seconds:
 QOA keeps its predictor's state at the top of each frame of 5,120 samples,
 and every frame but the last is the same size, so a seek is one read and a
 short decode, and a loop is a seek done as the decoder reaches the loop's
@@ -1133,9 +1145,10 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   examples on a New 3DS (2026-12-06: lighting, culling, collision, the
   C-stick, 60 fps); not yet on an Old 3DS. GPU 2D (SDK 1.10) was checked
   on a PC the same way, and its `sprites2d` example on a console
-  (2026-12-08). Streamed music (SDK 1.11) was checked on a PC against a
-  model of the core and CSND (`tests/host`, `test_music.c`); it has not run
-  on a console yet.
+  (2026-12-08). Streamed music (SDK 1.11) is checked on a PC against a
+  model of the core and CSND (`tests/host`, `test_music.c`). Its first run
+  on a console, by the clock alone, crackled and died; core 158's position
+  and the runtime that follows it are not yet tried there.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD

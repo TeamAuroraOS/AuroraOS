@@ -131,7 +131,7 @@ static void draw_top(void) {
 
 /* The bottom screen: a seek bar to tap, and the effect's button. */
 #define SEEK_X 12
-#define SEEK_Y 140
+#define SEEK_Y 146
 #define SEEK_W 296
 #define BLIP_X 262
 #define BLIP_Y 196
@@ -146,10 +146,21 @@ static void draw_bottom(bool live) {
             "X pause   B stop   SELECT fade out\n"
             "L/R back/on 5 s   Left/Right volume\n"
             "START quit");
-  gfx_print(SCREEN_BOTTOM, 12, 98, FONT_SMALL, live ? COLOR_AURORA : COLOR_GRAY, "%s",
+  gfx_print(SCREEN_BOTTOM, 12, 92, FONT_SMALL, live ? COLOR_AURORA : COLOR_GRAY, "%s",
             live ? "Fades and pauses are instant (core 157)"
                  : "Older core: fades and pauses lag ~2 s");
-  gfx_print(SCREEN_BOTTOM, 12, 120, FONT_SMALL, COLOR_GRAY, "Tap the bar to seek:");
+  {
+    /* How the music keeps time: worth reading out if it sounds wrong. */
+    MusicStats st;
+    int tenths;
+    music_stats(&st);
+    tenths = st.played ? (int)((long long)st.drift * 1000 / st.played) : 0;
+    gfx_print(SCREEN_BOTTOM, 12, 108, FONT_SMALL, COLOR_GRAY,
+              "Timing: %s, drift %s%d.%d%%, dry %d", st.csnd_position ? "CSND" : "clock",
+              tenths < 0 ? "-" : "+", (tenths < 0 ? -tenths : tenths) / 10,
+              (tenths < 0 ? -tenths : tenths) % 10, st.underruns);
+  }
+  gfx_print(SCREEN_BOTTOM, 12, 128, FONT_SMALL, COLOR_GRAY, "Tap the bar to seek:");
   gfx_round_rect(SCREEN_BOTTOM, SEEK_X, SEEK_Y, SEEK_W, 14, 7, RGB(50, 50, 70));
   if (len > 0.0f && music_playing()) {
     int x = SEEK_X + (int)(SEEK_W * music_position() / len);

@@ -9,6 +9,7 @@ void gpu11_video_tick(VideoMail *m);
 void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate,
                     uint32_t vol);
 void audio11_stream_volume(uint32_t vol);
+uint32_t audio11_stream_pos(void);
 
 static VideoMail *const m = (VideoMail *)VIDEO_MAIL_ADDR;
 static int live;
@@ -24,12 +25,15 @@ void video11_tick(void) {
   }
   live = 1;
   uint32_t now = core11_now_us();
+  /* Core 158: where CSND really is, read with the time it was read at. */
+  m->audio_pos = audio11_stream_pos();
   m->now_us = now;
   if (m->audio_seen != m->audio_seq) {
     uint32_t seq = m->audio_seq;
     audio11_stream(m->audio_left, m->audio_right, m->audio_bytes, m->audio_rate,
                    m->audio_vol);
     m->audio_start_us = core11_now_us();
+    m->audio_pos = m->audio_left; /* never a position from before the start */
     m->audio_seen = seq;
     live_vol = 0; /* a live volume applies again over audio_vol */
   }

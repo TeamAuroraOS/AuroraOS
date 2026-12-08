@@ -2,8 +2,11 @@
  * FatFs on a RAM disk, against a model of core 0's side (Video11.c and
  * Audio11.c's stream): it publishes the clock in VideoMail, starts the two
  * channels when audio_seq moves, takes audio_live_vol from core 157, and
- * plays the rings as CSND would, keeping every sample it plays. So the
- * checks are on what the speakers would have played, sample for sample,
+ * plays the rings as CSND would, keeping every sample it plays; from core
+ * 158 it publishes where CSND is reading (audio_pos). CSND can be made to run
+ * faster or slower than the clock says (k.speed), as it did on a console,
+ * and its address register can be made to stick (k.stuck). So the checks are
+ * on what the speakers would have played, sample for sample,
  * against the songs as sdk/qoaconv.py decodes them (run.py's
  * music_fixtures()). */
 #include "app_internal.h"
@@ -48,6 +51,8 @@ static struct {
   uint32_t left, right, samples, rate, csnd_rate;
   uint32_t vol, live_seen, starts;
   uint64_t start_us, played;
+  double speed; /* CSND's real rate against what the clock says */
+  int stuck;    /* the address register does not move (2: after a lap) */
 } k;
 static int16_t *cap_l, *cap_r; /* what played, unscaled */
 static uint16_t *cap_v;        /* at what volume (0x8000 full) */
@@ -68,7 +73,7 @@ static void core0(void) {
   /* CSND up to now, then the clock: the ARM9 never sees a time whose
    * samples have not been played yet. */
   if (k.on) {
-    uint64_t want = (now - k.start_us) * k.csnd_rate / 1000000u;
+    uint64_t want = (uint64_t)((double)(now - k.start_us) * k.csnd_rate * k.speed / 1e6);
     const int16_t *l = (const int16_t *)(uintptr_t)k.left;
     const int16_t *r = (const int16_t *)(uintptr_t)k.right;
     for (; k.played < want; k.played++) {
@@ -80,6 +85,11 @@ static void core0(void) {
       }
     }
   }
+  if (g_version >= AUDIO_POS_VERSION)
+    m->audio_pos = !k.on                                 ? 0u
+                   : k.stuck == 1                          ? k.left
+                   : k.stuck == 2 && k.played >= k.samples ? k.left + k.samples * 2u - 2u
+                                                           : k.left + (uint32_t)(k.played % k.samples) * 2u;
   m->now_us = (uint32_t)now;
   if (m->audio_seen != m->audio_seq) {
     k.on = m->audio_bytes != 0;
@@ -93,6 +103,8 @@ static void core0(void) {
     k.played = 0;
     k.starts++;
     m->audio_start_us = (uint32_t)now;
+    if (g_version >= AUDIO_POS_VERSION)
+      m->audio_pos = k.left;
     m->audio_seen = m->audio_seq;
     k.live_seen = 0;
   }
@@ -162,6 +174,7 @@ static void setup(uint32_t version) {
   model_reset(version);
   g_version = version;
   memset(&k, 0, sizeof(k));
+  k.speed = 1.0;
   if (!cap_l) {
     cap_l = calloc(CAP_MAX, 2);
     cap_r = calloc(CAP_MAX, 2);
@@ -226,7 +239,7 @@ static uint32_t silent(uint64_t from, uint64_t to) {
 
 static void t_play(void) {
   Ref r = ref("song", 2);
-  setup(157);
+  setup(158);
   CHECK(music_available());
   CHECK(music_play("/music/song.qoa"));
   CHECK(music_playing());
@@ -257,7 +270,7 @@ static void t_play(void) {
 
 static void t_romfs(void) {
   Ref r = ref("song", 2);
-  setup(157);
+  setup(158);
   CHECK(music_play("romfs:/Music/Song.qoa")); /* names ignore case */
   frames(60u * 2u);
   CHECK_EQ(same(&r, MARGIN, 0, RATE), RATE);
@@ -266,7 +279,7 @@ static void t_romfs(void) {
 static void t_loop_points(void) {
   Ref r = ref("loop", 2);
   const uint32_t a = RATE, b = 2u * RATE, len = b - a;
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/loop.qoa")); /* the file's loop: 1.0 to 2.0 s */
   frames(60u * 6u);
   CHECK_EQ(same(&r, MARGIN, 0, b), b);
@@ -292,7 +305,7 @@ static void t_loop_points(void) {
 
 static void t_once(void) {
   Ref r = ref("loop", 2);
-  setup(157);
+  setup(158);
   CHECK(music_play_once("/music/loop.qoa"));
   frames(60u * 4u);
   CHECK_EQ(same(&r, MARGIN, 0, r.n), r.n);
@@ -310,7 +323,7 @@ static void t_pause(void) {
   Ref r = ref("song", 2);
   uint64_t p0, r0;
   uint32_t pos;
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/song.qoa"));
   frames(60);
   music_pause();
@@ -346,7 +359,7 @@ static void t_pause(void) {
 static void t_seek(void) {
   Ref r = ref("song", 2);
   uint64_t s0;
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/song.qoa"));
   frames(30);
   s0 = k.played;
@@ -375,7 +388,7 @@ static void t_seek(void) {
 
 static void t_stall(void) {
   uint64_t s0, s1;
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/song.qoa"));
   frames(60u * 5u); /* past the rings' 4 s, so they hold old sound */
   s0 = k.played;
@@ -398,7 +411,7 @@ static void t_stall(void) {
 }
 
 static void t_volume(void) {
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/song.qoa"));
   frames(10);
   music_volume(30);
@@ -449,7 +462,7 @@ static void t_too_old(void) {
 static void t_mono_and_rates(void) {
   Ref m = ref("mono", 1), s = ref("song", 2);
   uint32_t ok = 0;
-  setup(157);
+  setup(158);
   CHECK(music_play("/music/mono.qoa"));
   CHECK_EQ(k.rate, 22050u);
   frames(60);
@@ -470,7 +483,7 @@ static void t_mono_and_rates(void) {
 static void t_errors(void) {
   static const char junk[] = "this is not a song at all, not even close";
   int fd;
-  setup(157);
+  setup(158);
   CHECK(!music_play("/music/none.qoa"));
   printf("  missing: %s\n", music_error());
   CHECK(strlen(music_error()) > 0);
@@ -486,6 +499,107 @@ static void t_errors(void) {
   CHECK_EQ(music_error()[0], 0);
 }
 
+/* CSND 6% faster than the clock says, then 6% slower: with its address
+ * (core 158) the music follows it and never runs dry. */
+static void drift_by(double speed) {
+  Ref r = ref("song", 2);
+  MusicStats st;
+  uint64_t n;
+  setup(158);
+  k.speed = speed;
+  CHECK(music_play("/music/song.qoa"));
+  frames(60u * 20u);
+  music_stats(&st);
+  printf("  CSND at %.2fx: csnd_position %d, drift %d samples over %u, underruns %d\n", speed,
+         st.csnd_position, st.drift, st.played, st.underruns);
+  CHECK(st.csnd_position);
+  CHECK_EQ(st.underruns, 0);
+  CHECK(st.drift * (speed > 1.0 ? 1 : -1) > (int)(st.played / 25u));
+  /* The song, round and round, every sample in place. */
+  n = k.played - MARGIN;
+  {
+    uint32_t ok = 0;
+    for (uint64_t i = 0; i < n; i++) {
+      uint32_t at = (uint32_t)(i % r.n);
+      ok += cap_l[MARGIN + i] == ref_l(&r, at) && cap_r[MARGIN + i] == ref_r(&r, at);
+    }
+    CHECK_EQ(ok, (uint32_t)n);
+  }
+}
+
+static void t_csnd_fast(void) { drift_by(1.06); }
+static void t_csnd_slow(void) { drift_by(0.94); }
+
+/* Core 157 has only the time: the drift wins in the end, but the next song
+ * starts the stream again and plays. */
+static void t_drift_old_core(void) {
+  Ref r = ref("song", 2);
+  MusicStats st;
+  setup(157);
+  k.speed = 1.06;
+  CHECK(music_play("/music/song.qoa"));
+  frames(60u * 45u);
+  music_stats(&st);
+  CHECK(!st.csnd_position);
+  {
+    /* CSND has overtaken what was decoded without the runtime knowing (as
+     * on the console): what plays is no longer the song in order. */
+    uint64_t from = k.played - 5u * RATE;
+    uint32_t ok = 0;
+    for (uint64_t i = from; i < k.played; i++) {
+      uint32_t at = (uint32_t)((i - MARGIN) % r.n);
+      ok += cap_l[i] == ref_l(&r, at) && cap_r[i] == ref_r(&r, at);
+    }
+    printf("  core 157, CSND at 1.06x: %.0f%% of the last 5 s in place\n",
+           100.0 * ok / (5.0 * RATE));
+    CHECK(ok < 5u * RATE / 2u);
+  }
+  CHECK(music_play("/music/song.qoa"));
+  CHECK_EQ(k.starts, 2);
+  frames(60);
+  CHECK_EQ(same(&r, MARGIN, 0, RATE / 2u), RATE / 2u);
+}
+
+/* An address register that does not move is found out, and the time used. */
+static void t_stuck_register(void) {
+  Ref r = ref("song", 2);
+  MusicStats st;
+  setup(158);
+  k.stuck = 1;
+  CHECK(music_play("/music/song.qoa"));
+  frames(60u * 8u);
+  music_stats(&st);
+  CHECK(!st.csnd_position);
+  CHECK_EQ(st.underruns, 0);
+  CHECK_EQ(same(&r, MARGIN, 0, r.n), r.n);
+  CHECK_EQ(same(&r, MARGIN + r.n, 0, RATE), RATE);
+  /* The next song starts the stream again, as on an older core. */
+  CHECK(music_play("/music/song.qoa"));
+  CHECK_EQ(k.starts, 2);
+}
+
+/* An address that moves for a lap of the rings and then stops is given up
+ * within a second, and the song plays on by the time. */
+static void t_register_stops(void) {
+  Ref r = ref("song", 2);
+  MusicStats st;
+  uint32_t ok = 0;
+  setup(158);
+  k.stuck = 2;
+  CHECK(music_play("/music/song.qoa"));
+  frames(60u * 12u);
+  music_stats(&st);
+  CHECK(!st.csnd_position);
+  for (uint64_t i = MARGIN; i < k.played; i++) {
+    uint32_t at = (uint32_t)((i - MARGIN) % r.n);
+    ok += cap_l[i] == ref_l(&r, at) && cap_r[i] == ref_r(&r, at);
+  }
+  printf("  the address stopped after a lap: %.2f%% of 12 s in place, underruns %d\n",
+         100.0 * ok / (double)(k.played - MARGIN), st.underruns);
+  CHECK(ok > (uint32_t)((k.played - MARGIN) * 97u / 100u));
+}
+
 SCENARIOS("music", S(t_play), S(t_romfs), S(t_loop_points), S(t_once), S(t_pause),
           S(t_seek), S(t_stall), S(t_volume), S(t_old_core), S(t_too_old), S(t_mono_and_rates),
-          S(t_errors))
+          S(t_errors), S(t_csnd_fast), S(t_csnd_slow), S(t_drift_old_core),
+          S(t_stuck_register), S(t_register_stops))

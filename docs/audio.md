@@ -474,6 +474,18 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 158** (2026-12-08): `VideoMail.audio_pos` (`include/video.h`) is
+  the physical address the stream's left channel is reading, read from its
+  address register every pass while it plays (a playing channel's address
+  register reads back where it is fetching, as the CSND module reports a
+  channel's position: 3dbrew, CSND Shared Memory); a new `audio_seq` sets it
+  to the ring's start before `audio_seen`. On a console an app's music,
+  working out CSND's position from core 0's clock, crackled from the start
+  and died within a play-through: CSND's clock is not the core's, and the
+  difference built up until the runtime silenced and wrote in the wrong
+  places. The runtime now follows `audio_pos`, checks once a second that it
+  moves about as the time does, and falls back to the time if not.
+  `AUDIO_POS_VERSION` is 158.
 - **Core 157** (2026-12-08): for apps' streamed music (SDK 1.11,
   `sdk/runtime/app_music.c`), which plays through the stream core 0 runs for
   video: `VideoMail.audio_live_vol` (`include/video.h`), when it changes and

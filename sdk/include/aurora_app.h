@@ -338,8 +338,10 @@ bool snd_available(void);
  * (a big load between app_loop() calls) is not heard; a longer one goes
  * quiet, and past four seconds a moment of what played before can come
  * round again, until the loop runs (or music_update()). Needs
- * app_from_home(); fades and pauses are instant from core 157, and lag by up
- * to two seconds on older cores. A video uses the same voices, so starting
+ * app_from_home(). Core 158 or later is best: the music follows where the
+ * sound hardware is, where older cores can only go by the time, which
+ * drifts (a new song starts afresh). Fades and pauses are instant from core
+ * 157 and lag by up to two seconds before. A video uses the same voices, so starting
  * one stops the music. */
 
 /* Starts a song from the top, replacing the one playing. music_play() loops
@@ -374,6 +376,18 @@ void music_loop(float start, float end);
 void music_update(void);
 const char *music_error(void);
 bool music_available(void);
+/* How the music keeps time, to check it on a console. From core 158 it
+ * follows where the sound hardware (CSND) is reading (csnd_position);
+ * before, it works that out from the time. drift: samples CSND is ahead of
+ * the time, since the stream started; played: samples since then;
+ * underruns: times CSND overtook what was decoded. */
+typedef struct {
+  bool csnd_position;
+  int drift;
+  unsigned played;
+  int underruns;
+} MusicStats;
+void music_stats(MusicStats *out);
 /* True when the OS's core sets the music's volume as it plays (core 157 on),
  * so fades and pauses are instant rather than about two seconds late. */
 bool music_instant(void);

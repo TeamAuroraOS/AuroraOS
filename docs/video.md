@@ -84,6 +84,11 @@ into a hidden framebuffer, goes on with its loop, and switches at the next blank
   and the Wi-Fi meanwhile.
 - Before core 157, `AUDIO_VOICE_ANY` can pick voices 6 and 7, which the sound
   uses; from core 157 it keeps off them while the stream plays.
+- The engine works out the sound's position from core 0's clock and the rate
+  CSND should run at. On a console the app's music, which did the same,
+  drifted from CSND within a minute; from core 158 `VideoMail.audio_pos` says
+  where CSND really is (as `app_music.c` uses it), and the engine should use
+  it too before video is tried on hardware.
 - An app's streamed music (`music_`, SDK 1.11) plays through the same stream
   and mail, so `video_engine_start()` stops it, and `music_play()` refuses
   while a video engine runs.

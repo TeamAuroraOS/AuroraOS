@@ -3,12 +3,15 @@
  *
  * The core plays two looping rings of 16-bit samples, a side each, on voices
  * 6 and 7: the stream it has run for video since core 125, started through
- * VideoMail rather than a command (include/video.h). CSND's position cannot
- * be read, so where it has got to comes from core 0's clock in the mail and
- * the rate CSND really runs at. Each app_loop() this code decodes ahead of
- * that position, up to about two seconds, and silences what has been played,
- * so a stall plays silence rather than old sound. Every position below is in
- * samples since the stream started; the rings wrap it.
+ * VideoMail rather than a command (include/video.h). From core 158 the mail
+ * says where CSND is reading (audio_pos); CSND's clock is not core 0's, so
+ * working it out from the time drifts, and on a console a song died within a
+ * play-through that way. Older cores, or a console where the address does
+ * not move, fall back to the time, and each song starts the stream afresh so
+ * no drift carries over. Each app_loop() this code decodes ahead of that
+ * position, up to about two seconds, and silences what was played a little
+ * before it, so a stall plays silence rather than old sound. Every position
+ * below is in samples since the stream started; the rings wrap it.
  *
  * QOA keeps the predictor's state at the top of every frame of 5,120
  * samples, and every frame but the last is the same size, so a seek is one
@@ -33,6 +36,7 @@ extern void os_dcache_clean_range(const void *p, u32 n);
 #define RING_MASK   (RING - 1u)
 #define MARGIN      2048u   /* how far ahead of CSND a change can be made */
 #define RAMP        256u    /* a fade over a cut, against clicks */
+#define GUARD       4096u   /* what is silenced stays this far behind CSND */
 #define START_FILL  8192u   /* written at once on a start, about 0.25 s */
 #define STEP        3072u   /* the most decoded in a pass once going */
 #define SLICE       20u
@@ -103,6 +107,10 @@ static u32 g_paused_at;    /* the song's position while paused */
 static Seg g_seg[SEGS];
 static int g_nseg;
 static bool g_live;        /* core 157: the volume is set as it plays */
+static int g_pos_mode;     /* 1: CSND's address, -1: the time, 0: finding out */
+static u32 g_last_idx;     /* the last address, in samples into the rings */
+static u64 g_clock_played; /* where the time alone would say, for the stats */
+static u32 g_win_clock, g_win_pos; /* a second of each, to check the address */
 
 static int g_vol = MUSIC_VOLUME;            /* asked for, 0..100 */
 static int g_fade_from, g_fade_to;
@@ -142,16 +150,63 @@ static void mail_set(volatile u32 *f, u32 v) {
 
 static u32 csnd_rate(u32 rate) { return 0x3FEC3FCu / (0x3FEC3FCu / rate); }
 
-/* Where CSND has got to, by core 0's clock. */
+/* Where CSND has got to: by its address in the rings from core 158, else by
+ * core 0's clock. The address only says where in the rings; the time says
+ * how many times round, should the app have stalled for longer than they
+ * hold. Until the address has been seen to move, it is not trusted. */
 static void track(void) {
   u32 t = mail_get(&g_m->now_us), d = t - g_last_us;
-  u64 n;
+  u64 n, by_clock;
   if (!g_stream || d < 500u)
     return;
   g_last_us = t;
   n = (u64)d * g_csnd_rate + g_rem;
-  g_played += n / 1000000u;
+  by_clock = n / 1000000u;
   g_rem = (u32)(n % 1000000u);
+  g_clock_played += by_clock;
+  if (g_pos_mode >= 0) {
+    u32 a = mail_get(&g_m->audio_pos), base = (u32)g_ring[0];
+    if (a >= base && a < base + RING * 2u) {
+      u32 idx = (a - base) >> 1;
+      u64 step = (idx - g_last_idx) & RING_MASK;
+      if (by_clock > step + RING / 2u)
+        step += (by_clock - step + RING / 2u) / RING * RING;
+      if (g_pos_mode == 0 && step) {
+        /* It moves: from here on it is the position. */
+        g_pos_mode = 1;
+        step = idx + (g_clock_played > idx + RING / 2u
+                          ? (g_clock_played - idx + RING / 2u) / RING * RING
+                          : 0u);
+        g_played = step;
+        g_last_idx = idx;
+        return;
+      }
+      if (g_pos_mode == 1) {
+        /* A second at a time, the address must move about as the time does
+         * (CSND's clock is not the core's, but not that far out): one that
+         * stops, say after the first time round, is given up for the time. */
+        g_win_clock += (u32)by_clock;
+        g_win_pos += (u32)step;
+        if (g_win_clock >= g_csnd_rate) {
+          bool sane = g_win_pos > g_win_clock * 7u / 10u && g_win_pos < g_win_clock * 14u / 10u;
+          g_win_clock = g_win_pos = 0;
+          if (!sane) {
+            g_pos_mode = -1;
+            g_played += by_clock;
+            return;
+          }
+        }
+        g_played += step;
+        g_last_idx = idx;
+        return;
+      }
+      if (g_clock_played > 8192u)
+        g_pos_mode = -1; /* a quarter of a second and it never moved */
+    } else if (g_pos_mode == 0 || g_clock_played > 8192u) {
+      g_pos_mode = -1; /* not an address in the rings */
+    }
+  }
+  g_played += by_clock;
 }
 
 /* ---- Volume ------------------------------------------------------------------- */
@@ -218,9 +273,11 @@ static void ring_zero(u64 from, u64 to) {
   ring_clean(from, to);
 }
 
-/* What has been played goes silent. */
+/* What was played, until a little before CSND, goes silent. */
 static void clear_played(void) {
-  u64 to = g_played < g_write ? g_played : g_write;
+  u64 to = g_played > GUARD ? g_played - GUARD : 0u;
+  if (to > g_write)
+    to = g_write;
   if (g_cleared + RING < to)
     g_cleared = to - RING;
   if (to > g_cleared) {
@@ -248,6 +305,13 @@ static bool stream_start(u32 rate) {
   os_dcache_clean_range(g_ring[1], RING * 2u);
 
   g_live = audio_version() >= AUDIO_MUSIC_VERSION;
+  if (audio_version() < AUDIO_POS_VERSION)
+    g_pos_mode = -1;
+  else if (g_pos_mode != -1)
+    g_pos_mode = 0; /* found out again from the stream's first moments */
+  g_last_idx = 0;
+  g_clock_played = 0;
+  g_win_clock = g_win_pos = 0;
   if (mail_get(&g_m->magic) != VIDEO_MAIL_MAGIC) {
     /* A present the mail asks for only when present_seq moves. */
     mail_set(&g_m->present_seq, mail_get(&g_m->present_done));
@@ -571,6 +635,16 @@ bool music_available(void) {
 
 const char *music_error(void) { return g_err; }
 
+void music_stats(MusicStats *out) {
+  if (!out)
+    return;
+  track();
+  out->csnd_position = g_pos_mode == 1;
+  out->drift = (int)((s64)g_played - (s64)g_clock_played);
+  out->played = (u32)g_played;
+  out->underruns = (int)g_underruns;
+}
+
 bool music_instant(void) {
   return app_core() && audio_version() >= AUDIO_MUSIC_VERSION;
 }
@@ -683,7 +757,9 @@ static bool play(const char *path, bool loop) {
     return false;
   }
   g_s.looping = loop;
-  if (!g_stream || g_stream_rate != g_s.rate) {
+  /* Without CSND's address the time drifts from it, so every song starts
+   * the stream again, from nothing. */
+  if (!g_stream || g_stream_rate != g_s.rate || g_pos_mode != 1) {
     if (!stream_start(g_s.rate)) {
       f_close(&g_s.f);
       g_s.open = false;
