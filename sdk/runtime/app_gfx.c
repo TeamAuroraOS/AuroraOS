@@ -528,6 +528,12 @@ static const Font *font_of(GfxFont f) {
 
 bool gfx_fonts_loaded(void) { return font_of(FONT_REGULAR) != NULL; }
 
+const Font *app_font(GfxFont f) { return f == FONT_MONO ? NULL : font_of(f); }
+
+const u8 *app_mono_glyph(unsigned c) {
+  return c >= 0x20u && c <= 0x7Eu ? font_data[c - 0x20u] : NULL;
+}
+
 /* Copies the line `t` starts with into g_line; returns the next one. */
 static const char *next_line(const char *t) {
   size_t n = 0;

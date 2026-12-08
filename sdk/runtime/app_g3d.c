@@ -204,7 +204,11 @@ Vec3 mat4_apply_dir(Mat4 m, Vec3 d) {
 
 /* ---- State ------------------------------------------------------------- */
 
-enum { DRAW_MESH, DRAW_SPRITE };
+enum { DRAW_MESH };
+
+/* What the open frame is: 3D (meshes, then any 2D on top), or 2D only, on
+ * a screen or a target. */
+enum { MODE_3D, MODE_2D };
 
 typedef struct {
   u8 kind;
@@ -213,9 +217,8 @@ typedef struct {
   u8 visible;          /* inside the view, worked out in g3d_end() */
   u8 mirror;           /* the transform turns windings round */
   u32 tint;            /* 0xRRGGBB */
-  const G3dMesh *mesh; /* DRAW_MESH */
-  const G3dTexture *tex; /* DRAW_SPRITE */
-  float x, y, w, h, s0, t0, s1, t1;
+  const G3dMesh *mesh;
+  const G3dTexture *tex;
   float depth;         /* the centre's view z: more negative is farther */
   Mat4 model;
   float nm[3][4];      /* lit meshes: the normal matrix's rows */
@@ -233,6 +236,11 @@ static u16 *g_order;
 static u32 g_order_cap;
 static bool g_began;
 static G3dTexture *g_target; /* the frame goes here, not to the screen */
+static int g_mode;           /* MODE_3D or MODE_2D */
+static Screen g_screen2d;    /* a 2D frame's screen */
+static u32 g_bg2d;           /* g2d_background() */
+static const G2dBatch *g_batch; /* the frame's 2D, from app_g2d_prepare() */
+static u32 g_nbatch, g_arena;
 
 static G3dCamera g_cam;
 static Mat4 g_view;
@@ -675,18 +683,25 @@ static void tile(const u32 *src, u32 w, u32 h, u8 *dst) {
     }
 }
 
-G3dTexture *g3d_texture_from_image(const GfxImage *img) {
+/* A texture from w x h pixels, 0xAARRGGBB: stretched to powers of two
+ * (3D), or with `pad` placed at the top left of them, the rest clear (2D:
+ * every pixel kept as it is). Mipmaps down to 8 x 8 either way. */
+static G3dTexture *from_argb(const u32 *src, int iw, int ih, bool pad) {
   u32 tw, th, w2, h2, total = 0, levels = 0;
   u32 *lv = NULL, *next = NULL;
   G3dTexture *t;
   u8 *dst;
 
-  if (!img || !img->pixels || img->w <= 0 || img->h <= 0) {
+  if (!src || iw <= 0 || ih <= 0) {
     g3d_fail("no image");
     return NULL;
   }
-  tw = pot(img->w);
-  th = pot(img->h);
+  tw = pot(iw);
+  th = pot(ih);
+  if (pad && ((u32)iw > tw || (u32)ih > th)) {
+    g3d_fail("an image for 2D is at most 1024 x 1024 pixels");
+    return NULL;
+  }
   for (w2 = tw, h2 = th; w2 >= 8u && h2 >= 8u; w2 >>= 1, h2 >>= 1) {
     total += w2 * h2 * 4u;
     levels++;
@@ -705,7 +720,13 @@ G3dTexture *g3d_texture_from_image(const GfxImage *img) {
     g3d_fail("out of memory");
     return NULL;
   }
-  resample(img->pixels, (u32)img->w, (u32)img->h, lv, tw, th);
+  if (pad) {
+    memset(lv, 0, (size_t)tw * th * 4u);
+    for (int y = 0; y < ih; y++)
+      memcpy(lv + (u32)y * tw, src + (u32)y * (u32)iw, (size_t)iw * 4u);
+  } else {
+    resample(src, (u32)iw, (u32)ih, lv, tw, th);
+  }
   for (u32 i = 0; i < tw * th; i++)
     if ((lv[i] >> 24) < 250u) {
       t->translucent = true;
@@ -713,11 +734,12 @@ G3dTexture *g3d_texture_from_image(const GfxImage *img) {
     }
   t->w = (u16)tw;
   t->h = (u16)th;
-  t->img_w = (u16)img->w;
-  t->img_h = (u16)img->h;
+  t->img_w = (u16)iw;
+  t->img_h = (u16)ih;
   t->levels = (u8)(levels - 1u);
-  t->wrap_s = t->wrap_t = G3D_WRAP_REPEAT;
-  t->smooth = true;
+  t->wrap_s = t->wrap_t = pad ? G3D_WRAP_CLAMP : G3D_WRAP_REPEAT;
+  t->smooth = !pad; /* 2D: sharp pixels */
+  t->padded = pad;
 
   dst = t->data;
   for (w2 = tw, h2 = th; levels--; w2 >>= 1, h2 >>= 1) {
@@ -733,6 +755,20 @@ G3dTexture *g3d_texture_from_image(const GfxImage *img) {
   free(lv);
   free(next);
   return t;
+}
+
+G3dTexture *g3d_texture_from_image(const GfxImage *img) {
+  return img ? from_argb(img->pixels, img->w, img->h, false)
+             : from_argb(NULL, 0, 0, false);
+}
+
+G3dTexture *g2d_texture_from_image(const GfxImage *img) {
+  return img ? from_argb(img->pixels, img->w, img->h, true)
+             : from_argb(NULL, 0, 0, true);
+}
+
+G3dTexture *app_g3d_texture_padded(const u32 *argb, int w, int h) {
+  return from_argb(argb, w, h, true);
 }
 
 G3dTexture *g3d_texture_from_tiled(const u8 *data, u32 bytes, u32 w, u32 h,
@@ -785,8 +821,9 @@ static u32 get32(const u8 *p) {
 
 /* A .g3t file (sdk/g3dconv.py): "G3DT", version 1, then the texture as a
  * .g3d file stores one (app_g3d_model.c): u16 w, h, image w, h; u8 levels,
- * wrap (bit 0 across, bit 1 down), flags (bit 0 smooth), 0; u32 bytes; the
- * tiled levels. */
+ * wrap (bit 0 across, bit 1 down), flags (bit 0 smooth, bit 1 padded: the
+ * image at the top left, unstretched, as g2d_texture_load() makes it), 0;
+ * u32 bytes; the tiled levels. */
 static G3dTexture *load_g3t(const u8 *d, size_t n) {
   G3dTexture *t;
   u32 bytes;
@@ -806,11 +843,12 @@ static G3dTexture *load_g3t(const u8 *d, size_t n) {
     t->wrap_s = (d[17] & 1u) ? G3D_WRAP_REPEAT : G3D_WRAP_CLAMP;
     t->wrap_t = (d[17] & 2u) ? G3D_WRAP_REPEAT : G3D_WRAP_CLAMP;
     t->smooth = (d[18] & 1u) != 0;
+    t->padded = (d[18] & 2u) != 0;
   }
   return t;
 }
 
-G3dTexture *g3d_texture_load(const char *path) {
+static G3dTexture *texture_load(const char *path, bool pad) {
   GfxImage *img;
   G3dTexture *t;
   size_t n = 0;
@@ -827,10 +865,13 @@ G3dTexture *g3d_texture_load(const char *path) {
     g3d_fail(gfx_image_error());
     return NULL;
   }
-  t = g3d_texture_from_image(img);
+  t = from_argb(img->pixels, img->w, img->h, pad);
   gfx_image_free(img);
   return t;
 }
+
+G3dTexture *g3d_texture_load(const char *path) { return texture_load(path, false); }
+G3dTexture *g2d_texture_load(const char *path) { return texture_load(path, true); }
 
 void g3d_texture_free(G3dTexture *t) {
   if (t) {
@@ -964,8 +1005,10 @@ static void begin(G3dTexture *target, const G3dCamera *cam) {
   Vec3 back, right, up;
   float fov;
 
-  g_began = g3d_init();
+  g_began = g3d_init(); /* a frame never ended is dropped */
   g_ndraw = 0;
+  g_mode = MODE_3D;
+  app_g2d_reset();
   g_target = target && target->target ? target : NULL;
   if (target && !g_target) {
     g3d_fail("that texture is not a target (g3d_target_new())");
@@ -1029,6 +1072,10 @@ void g3d_begin_target(G3dTexture *target, const G3dCamera *cam) {
 static Draw *add(void) {
   if (!g_began)
     return NULL;
+  if (g_mode == MODE_2D) {
+    g3d_fail("a 2D frame draws no meshes: use g3d_begin() for 3D");
+    return NULL;
+  }
   if (g_ndraw == g_cap) {
     u32 cap = g_cap ? g_cap * 2u : 64u;
     Draw *d = realloc(g_draw, cap * sizeof(Draw));
@@ -1067,35 +1114,28 @@ void g3d_draw(const G3dMesh *m, const Mat4 *transform) {
 
 void g3d_sprite_part(const G3dTexture *t, int sx, int sy, int sw, int sh,
                      float x, float y, float w, float h, int alpha) {
-  Draw *d;
-  if (!t || !t->img_w || !t->img_h || t == g_target || !(d = add()))
+  if (!g_began)
     return;
-  d->kind = DRAW_SPRITE;
-  d->tex = t;
-  d->mesh = NULL;
-  d->x = x;
-  d->y = y;
-  d->w = w;
-  d->h = h;
-  d->s0 = (float)sx / (float)t->w;
-  d->s1 = (float)(sx + sw) / (float)t->w;
-  d->t0 = 1.0f - (float)sy / (float)t->h;
-  d->t1 = 1.0f - (float)(sy + sh) / (float)t->h;
-  if (!t->target) {
-    /* Stretched to a power of two: the image covers the whole texture. */
-    d->s0 = (float)sx / (float)t->img_w;
-    d->s1 = (float)(sx + sw) / (float)t->img_w;
-    d->t0 = 1.0f - (float)sy / (float)t->img_h;
-    d->t1 = 1.0f - (float)(sy + sh) / (float)t->img_h;
-  }
-  d->alpha = (u8)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha);
-  d->blend = G3D_ALPHA;
-  d->tint = 0xFFFFFFu;
+  app_g2d_screen_quad(t, (float)sx, (float)sy, (float)sw, (float)sh, x, y, w,
+                      h, alpha);
 }
 
 void g3d_sprite(const G3dTexture *t, float x, float y, float w, float h) {
   if (t)
     g3d_sprite_part(t, 0, 0, t->img_w, t->img_h, x, y, w, h, 255);
+}
+
+bool app_g3d_frame(float *w, float *h, const G3dTexture **target) {
+  if (w)
+    *w = g_target ? (float)g_target->w
+         : (g_mode == MODE_2D && g_screen2d == SCREEN_BOTTOM)
+             ? (float)SCREEN_BOTTOM_WIDTH
+             : (float)SCREEN_TOP_WIDTH;
+  if (h)
+    *h = g_target ? (float)g_target->h : (float)SCREEN_HEIGHT;
+  if (target)
+    *target = g_target;
+  return g_began;
 }
 
 bool g3d_project(Vec3 world, float *x, float *y) {
@@ -1307,7 +1347,7 @@ static u32 build(P3dList *l, float eye, u32 nblend) {
   p3d_uniform_vec(l, G3D_SHADER_UNIF_AMBIENT, v);
   p3d_uniform_vec(l, G3D_SHADER_UNIF_ZERO, zero);
 
-  if (g_bg_top != g_bg_bottom) {
+  if (g_mode == MODE_3D && g_bg_top != g_bg_bottom) {
     float w = g_target ? g_target->w : (float)SCREEN_TOP_WIDTH;
     float h = g_target ? g_target->h : (float)SCREEN_HEIGHT;
     colour4(top, g_bg_top);
@@ -1336,22 +1376,35 @@ static u32 build(P3dList *l, float eye, u32 nblend) {
   if (st.lit != (int)G3D_SHADER_MAIN)
     p3d_entry(l, G3D_SHADER_MAIN);
 
-  for (u32 i = 0; i < g_ndraw; i++) {
-    const Draw *d = &g_draw[i];
-    float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    if (d->kind != DRAW_SPRITE)
-      continue;
+  /* The 2D: runs of quads in vertex buffers, each run one texture and one
+   * blend, in pixels, over everything, with no depth test. The texture is
+   * multiplied by each vertex's colour and alpha (tint and fade). */
+  if (g_nbatch) {
+    const G3dTexture *bound = NULL;
+    int blend = -1;
     if (st.inputs != 3) {
       inputs(l, 3);
       st.inputs = 3;
     }
     p3d_uniform(l, G3D_SHADER_UNIF_MVP, &ortho);
     p3d_fragment(l, 0, 0, -1);
-    bind(l, d->tex);
     p3d_stage0(l, 1, P3D_ALPHA_TEXTURE);
-    p3d_stage1_tint(l, abgr(0xFFFFFFu, d->alpha));
-    quad(l, d->x, d->y, d->x + d->w, d->y + d->h, white, white, d->s0, d->t0,
-         d->s1, d->t1);
+    p3d_stage1_tint(l, abgr(0xFFFFFFu, 255u));
+    p3d_buffers(l, g_arena);
+    for (u32 i = 0; i < g_nbatch; i++) {
+      const G2dBatch *b = &g_batch[i];
+      if (b->blend != blend) {
+        blend = b->blend;
+        p3d_blend(l, blend == G3D_ADD);
+      }
+      if (b->tex != bound) {
+        bound = b->tex;
+        bind(l, bound);
+      }
+      p3d_buffer0(l, b->vtx_offset, sizeof(G2dGpuVtx), 3);
+      p3d_draw_elements(l, 0, b->quads * 6u);
+    }
+    p3d_blend(l, 0);
   }
 
   p3d_flush(l);
@@ -1361,7 +1414,8 @@ static u32 build(P3dList *l, float eye, u32 nblend) {
 static bool run_eye(float eye, u32 nblend, u32 dst) {
   P3dList l;
   u32 bytes;
-  u32 clear = ((g_bg_bottom & 0xFFFFFFu) << 8) | 0xFFu; /* 0xRRGGBBAA */
+  u32 bg = g_mode == MODE_2D ? g_bg2d : g_bg_bottom;
+  u32 clear = ((bg & 0xFFFFFFu) << 8) | 0xFFu; /* 0xRRGGBBAA */
 
   for (;;) {
     bytes = build(&l, eye, nblend);
@@ -1488,7 +1542,12 @@ bool g3d_end(void) {
 
   if (!g_began)
     return false;
+  if (g_mode == MODE_2D) {
+    g3d_fail("a 2D frame ends with g2d_end()");
+    return false;
+  }
   g_began = false;
+  g_nbatch = app_g2d_prepare(&g_batch, &g_arena);
 
   if (g_target) {
     if (!g_scratch)
@@ -1543,6 +1602,84 @@ bool g3d_end(void) {
   g_stat_draws = (int)g_ndraw;
   g_frame_3d = ok;
   app_dirty(SCREEN_TOP);
+  return ok;
+}
+
+/* ---- 2D frames (the drawing is in app_g2d.c) ---------------------------- */
+
+static bool begin2d(Screen s, G3dTexture *target) {
+  g_began = false; /* a frame never ended is dropped */
+  if (target && !target->target) {
+    g3d_fail("that texture is not a target (g3d_target_new())");
+    return false;
+  }
+  if (!target && s != SCREEN_TOP && s != SCREEN_BOTTOM) {
+    g3d_fail("2D frames are on SCREEN_TOP or SCREEN_BOTTOM");
+    return false;
+  }
+  if (!g3d_init())
+    return false;
+  g_began = true;
+  g_ndraw = 0;
+  g_mode = MODE_2D;
+  g_target = target;
+  g_screen2d = s;
+  app_g2d_reset();
+  return true;
+}
+
+bool g2d_begin(Screen s) { return begin2d(s, NULL); }
+
+bool g2d_begin_target(G3dTexture *target) {
+  if (!target) {
+    g3d_fail("no target");
+    g_began = false;
+    return false;
+  }
+  return begin2d(SCREEN_TOP, target);
+}
+
+void g2d_background(uint32_t color) { g_bg2d = color & 0xFFFFFFu; }
+
+/* The top screen's frame goes straight to its framebuffer, as 3D does. The
+ * bottom screen's is drawn the same way, in the top screen's layout, into
+ * the scratch buffer: both screens keep a column of 240 pixels after
+ * another, so its first 320 columns are the bottom screen's picture. A
+ * target's frame copies to the scratch buffer too (the op always copies
+ * somewhere). */
+bool g2d_end(void) {
+  u32 dst, t0;
+  bool ok;
+  if (!g_began)
+    return false;
+  if (g_mode != MODE_2D) {
+    g3d_fail("a 3D frame ends with g3d_end()");
+    return false;
+  }
+  g_began = false;
+  g_nbatch = app_g2d_prepare(&g_batch, &g_arena);
+  if (g_target || g_screen2d == SCREEN_BOTTOM) {
+    if (!g_scratch)
+      g_scratch = memalign(16, TOP_FB_SIZE);
+    if (!g_scratch) {
+      g3d_fail("out of memory");
+      g_target = NULL;
+      return false;
+    }
+    dst = (u32)g_scratch;
+  } else {
+    select_left();
+    dst = (u32)gfx_framebuffer(SCREEN_TOP);
+  }
+  t0 = (u32)sys_micros();
+  ok = run_eye(0.0f, 0, dst);
+  g_stat_us = (int)((u32)sys_micros() - t0);
+  if (ok && !g_target && g_screen2d == SCREEN_BOTTOM)
+    memcpy(gfx_framebuffer(SCREEN_BOTTOM), g_scratch, BOT_FB_SIZE);
+  else if (ok && !g_target)
+    app_dirty(SCREEN_TOP); /* drawn without g3d_end(): 3D goes off */
+  g_target = NULL;
+  g_mode = MODE_3D;
   return ok;
 }
 

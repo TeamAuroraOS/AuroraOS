@@ -1,5 +1,6 @@
-/* Shared by the 3D runtime's sources (app_g3d.c, app_g3d_model.c,
- * app_g3d_gltf.c, app_g3d_world.c); apps see only aurora_3d.h. */
+/* Shared by the 3D and 2D runtime's sources (app_g3d.c, app_g3d_model.c,
+ * app_g3d_gltf.c, app_g3d_world.c, app_g2d.c); apps see only aurora_3d.h
+ * and aurora_2d.h. */
 #ifndef APP_G3D_H
 #define APP_G3D_H
 
@@ -26,7 +27,55 @@ struct G3dTexture {
   bool smooth;
   bool translucent; /* some texel's alpha is under 250 */
   bool target;    /* g3d_target_new(): drawn into by the GPU */
+  bool padded;    /* the image sits at the top left of w x h, unstretched
+                     (g2d_texture_load()) */
 };
+
+/* Where the texel (x, y) of a texture's image is, as texture coordinates:
+ * an image stretched to w x h (g3d_texture_load()) spans 0..1 whatever its
+ * size; a padded one or a target is counted in texels of w x h. */
+static inline void g3d_texel_uv(const G3dTexture *t, float x, float y,
+                                float *s, float *u) {
+  float w = (t->padded || t->target) ? (float)t->w : (float)t->img_w;
+  float h = (t->padded || t->target) ? (float)t->h : (float)t->img_h;
+  *s = x / w;
+  *u = 1.0f - y / h; /* the top row is stored first: t runs up */
+}
+
+/* ---- 2D (app_g2d.c) and the frames it shares with 3D (app_g3d.c) ----- */
+
+/* What the GPU reads per 2D vertex: the shaders' first three inputs, as the
+ * OS's own 3D sends them. */
+typedef struct {
+  float pos[4]; /* pixels, z 0, w 1 */
+  float uv[2];
+  float col[4]; /* 0..1 with alpha */
+} G2dGpuVtx;
+
+/* A run of quads with one texture and blend: `quads` of them from
+ * vtx_offset bytes after the arena's start. The arena starts with the
+ * indices every batch shares (offset 0). */
+typedef struct {
+  const G3dTexture *tex;
+  u32 vtx_offset;
+  u32 quads;
+  u8 blend;
+} G2dBatch;
+
+/* app_g3d.c: whether a frame (2D or 3D) is open, with its size in pixels
+ * and the target it draws into (NULL for a screen). */
+bool app_g3d_frame(float *w, float *h, const G3dTexture **target);
+/* A padded texture from 0xAARRGGBB pixels (for fonts and shapes too). */
+G3dTexture *app_g3d_texture_padded(const u32 *argb, int w, int h);
+
+/* app_g2d.c: each frame's start; then, once at its end, the quads sorted by
+ * layer and written as vertices. Returns the batches (0 with none). */
+void app_g2d_reset(void);
+u32 app_g2d_prepare(const G2dBatch **batches, u32 *arena);
+/* g3d_sprite_part(): a quad in the frame's pixels, past any camera. */
+void app_g2d_screen_quad(const G3dTexture *t, float sx, float sy, float sw,
+                         float sh, float x, float y, float w, float h,
+                         int alpha);
 
 #define G3D_WRAP_CLAMP  0u /* the PICA200's wrap modes */
 #define G3D_WRAP_REPEAT 2u

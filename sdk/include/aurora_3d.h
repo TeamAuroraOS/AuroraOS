@@ -33,7 +33,8 @@
  *
  * Also here: animated models (skins and clips, g3d_animator_), drawing into
  * textures (g3d_target_new()), and collision with a character body
- * (g3d_world_, g3d_body_move()). */
+ * (g3d_world_, g3d_body_move()). 2D drawn by the GPU, on either screen or
+ * as a HUD inside a 3D frame, is in aurora_2d.h (g2d_, SDK 1.10). */
 #ifndef AURORA_3D_H
 #define AURORA_3D_H
 
@@ -330,8 +331,9 @@ void g3d_draw_tinted(const G3dMesh *m, const Mat4 *transform, uint32_t color,
 void g3d_draw_model(const G3dModel *model, const Mat4 *transform);
 /* 2D on top of the 3D, drawn by the GPU: an image (or the part sx, sy, sw,
  * sh of it, in its own pixels) stretched to the rectangle x, y, w, h in
- * top-screen pixels, with alpha 0..255. For a HUD, sprites and text drawn
- * with gfx_ functions can also go on top after g3d_end(). */
+ * top-screen pixels, with alpha 0..255. Since SDK 1.10 these are g2d_
+ * drawing (aurora_2d.h), which can do much more inside a 3D frame: text,
+ * shapes, sprite sheets, layers. gfx_ drawing after g3d_end() also works. */
 void g3d_sprite(const G3dTexture *t, float x, float y, float w, float h);
 void g3d_sprite_part(const G3dTexture *t, int sx, int sy, int sw, int sh,
                      float x, float y, float w, float h, int alpha);
@@ -376,8 +378,9 @@ int g3d_eye_count(void);
  * 2D) or 1 (right). app_loop() goes back to 0. */
 void g3d_select_eye(int eye);
 
-/* The last g3d_end(): draw calls, triangles and the microseconds the GPU
- * took (both eyes). Any pointer may be NULL. */
+/* The last g3d_end(): draw calls (meshes and models' parts; 2D is counted
+ * by g2d_stats()), triangles and the microseconds the GPU took (both
+ * eyes). Any pointer may be NULL. */
 void g3d_stats(int *draws, int *triangles, int *gpu_us);
 /* Of those draws, how many were skipped as out of the camera's view. */
 int g3d_culled(void);

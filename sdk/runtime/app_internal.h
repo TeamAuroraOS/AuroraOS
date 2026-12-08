@@ -116,6 +116,12 @@ const char *app_fs_getcwd(void);
 void app_fs_dir_rewind(FsDir *dir);
 void app_fs_close_all(void);
 
+/* The fonts gfx_print() draws with (app_gfx.c), for 2D text on the GPU:
+ * NULL for FONT_MONO or when the OS's fonts are not there; and FONT_MONO's
+ * 8x8 glyph for `c` (0x20..0x7E, else NULL), a byte a row, bit 7 leftmost. */
+const struct Font *app_font(GfxFont f);
+const u8 *app_mono_glyph(unsigned c);
+
 /* romfs:/, the files inside the app (app_romfs.c). Each returns 0 or a
  * negative errno. */
 bool app_romfs_path(const char *path); /* starts "romfs:" */

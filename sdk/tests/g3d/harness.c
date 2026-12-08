@@ -1,5 +1,6 @@
-/* The SDK's 3D on a PC: the real sdk/runtime/app_g3d.c, app_g3d_model.c,
- * app_g3d_gltf.c, app_g3d_world.c, app_cgltf.c and src/os/P3d9.c, built for
+/* The SDK's 3D and 2D on a PC: the real sdk/runtime/app_g3d.c,
+ * app_g3d_model.c, app_g3d_gltf.c, app_g3d_world.c, app_g2d.c, app_cgltf.c
+ * and src/os/P3d9.c, built for
  * a 32-bit PC (GPU addresses are 32-bit pointers) by run.py, drawing through
  * pica.c's PICA200. The rest of the runtime and the OS (the 3D slider, the
  * screens, image decoding) are stand-ins below. It checks logic, matrices,
@@ -13,6 +14,8 @@
 #include <malloc.h>
 
 #include "app_g3d.h" /* the runtime's own types, to look inside */
+#include "assets.h"
+#include "font.h"
 
 typedef uint8_t u8;
 typedef uint32_t u32;
@@ -27,12 +30,42 @@ u32 (*g_app_g3d_present)(u32 dirty);
 void (*g_app_g3d_off)(void);
 
 static u8 fb_top[400 * 240 * 3];
+static u8 fb_bot[320 * 240 * 3];
 static int slider = 0, capable = 1, stereo_state = 0;
 static u32 micros;
 
 uint8_t *gfx_framebuffer(Screen s) {
-  (void)s;
+  if (s == SCREEN_BOTTOM)
+    return fb_bot;
   return (uint32_t)(uintptr_t)g_fb_top == 0x23E80000u ? fb_top : (u8 *)g_fb_top;
+}
+
+/* A tiny stand-in for a Figtree font (FONT_REGULAR): "I" a bar two texels
+ * wide and six high, "L" a bar with a foot, space an advance. */
+static u8 fake_atlas[16 * 8];
+static AssetGlyph fake_glyphs[96];
+static const AssetFontHead fake_head = {0x20, 96, 8, 2, 12, 16, 8, 0};
+static Font fake_font;
+const Font *app_font(GfxFont f) {
+  if (f != FONT_REGULAR)
+    return NULL;
+  if (!fake_font.head) {
+    for (int y = 0; y < 6; y++) {
+      fake_atlas[y * 16 + 0] = fake_atlas[y * 16 + 1] = 255; /* I */
+      fake_atlas[y * 16 + 4] = 255;                          /* L */
+    }
+    for (int x = 4; x < 8; x++) fake_atlas[5 * 16 + x] = 255;
+    fake_glyphs['I' - 0x20] = (AssetGlyph){1, 7, 2, 6, 5, 0, 0, 0};
+    fake_glyphs['L' - 0x20] = (AssetGlyph){0, 7, 4, 6, 6, 0, 4, 0};
+    fake_glyphs[0] = (AssetGlyph){0, 0, 0, 0, 3, 0, 0, 0};
+    fake_font.head = &fake_head;
+    fake_font.glyphs = fake_glyphs;
+    fake_font.atlas = fake_atlas;
+  }
+  return &fake_font;
+}
+const u8 *app_mono_glyph(unsigned c) {
+  return c >= 0x20u && c <= 0x7Eu ? font_data[c - 0x20u] : NULL;
 }
 void app_dirty(Screen s) { (void)s; }
 bool app_from_home(void) { return true; }
@@ -90,6 +123,24 @@ static void save_fb(const char *name, const u8 *fb) {
   for (int y = 0; y < 240; y++) /* BMP rows bottom up, B G R */
     for (int x = 0; x < 400; x++)
       memcpy(bmp + 54 + ((239 - y) * 400 + x) * 3, fb + ((x * 240) + (239 - y)) * 3, 3);
+  snprintf(path, sizeof(path), "%s/%s", out_dir, name);
+  f = fopen(path, "wb");
+  if (f) { fwrite(bmp, 1, sizeof(bmp), f); fclose(f); }
+}
+
+/* The bottom screen's framebuffer as a 320x240 BMP. */
+static void save_bot(const char *name) {
+  static u8 bmp[54 + 320 * 240 * 3];
+  char path[400];
+  FILE *f;
+  memset(bmp, 0, 54);
+  bmp[0] = 'B'; bmp[1] = 'M';
+  put32(bmp + 2, sizeof(bmp)); put32(bmp + 10, 54); put32(bmp + 14, 40);
+  put32(bmp + 18, 320); put32(bmp + 22, 240);
+  bmp[26] = 1; bmp[28] = 24;
+  for (int y = 0; y < 240; y++)
+    for (int x = 0; x < 320; x++)
+      memcpy(bmp + 54 + ((239 - y) * 320 + x) * 3, fb_bot + ((x * 240) + (239 - y)) * 3, 3);
   snprintf(path, sizeof(path), "%s/%s", out_dir, name);
   f = fopen(path, "wb");
   if (f) { fwrite(bmp, 1, sizeof(bmp), f); fclose(f); }
@@ -201,7 +252,7 @@ static void test_scene(void) {
     CHECK(rgb[2] > rgb[0] + 60); /* blue */
     g3d_stats(&d, &t, &us);
     printf("stats: %d draws, %d triangles, %d culled\n", d, t, g3d_culled());
-    CHECK(d == 5 && t == 2 + 12 + 32 * 16 * 2 + 12 && g3d_culled() == 0);
+    CHECK(d == 4 && t == 2 + 12 + 32 * 16 * 2 + 12 && g3d_culled() == 0);
   }
 
   /* Stereo: slider at the top */
@@ -653,7 +704,344 @@ static void compare(const char *glb, const char *g3d, const char *bmp) {
   g3d_model_free(b);
 }
 
+
+/* ---- 2D ---------------------------------------------------------------------- */
+
+#define IS(c, r, g, b) (NEAR((c)[0], r, 3) && NEAR((c)[1], g, 3) && NEAR((c)[2], b, 3))
+
+/* A w x h image: red top left, green top right, blue bottom left, white
+ * bottom right, a quarter each; padded (2D) or stretched (3D). */
+static G3dTexture *quads_image(int w, int h, bool pad) {
+  GfxImage img = {w, h, malloc((size_t)w * h * 4)};
+  G3dTexture *t;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      img.pixels[y * w + x] = y < h / 2 ? (x < w / 2 ? 0xFFFF0000u : 0xFF00FF00u)
+                                        : (x < w / 2 ? 0xFF0000FFu : 0xFFFFFFFFu);
+  t = pad ? g2d_texture_from_image(&img) : g3d_texture_from_image(&img);
+  free(img.pixels);
+  return t;
+}
+
+static void test_2d(void) {
+  int c[3], q, b;
+  float x, y;
+  G3dTexture *img = quads_image(12, 10, true), *t;
+
+  /* A padded texture keeps its size: 12 x 10 in a 16 x 16 texture. */
+  CHECK(img && img->padded && img->w == 16 && img->h == 16 && img->img_w == 12 &&
+        img->img_h == 10 && !img->smooth);
+
+  /* Drawing outside a frame does nothing. */
+  g2d_rect(0, 0, 10, 10, 0xFFFFFFu, 255);
+  CHECK(strstr(g3d_error(), "frame") != NULL);
+
+  /* Shapes and an image, pixel exact. */
+  g2d_background(0x000000u);
+  CHECK(g2d_begin(SCREEN_TOP));
+  g2d_rect(10, 10, 20, 20, 0xFF0000u, 255);
+  g2d_image(img, 100, 50);
+  g2d_rect(-50, -50, 10, 10, 0xFFFFFFu, 255);   /* off the screen: dropped */
+  CHECK(g2d_end());
+  g2d_stats(&q, &b);
+  CHECK(q == 2 && b == 2);
+  save_fb("2d_basic.bmp", fb_top);
+  pixel(fb_top, 15, 15, c); CHECK(IS(c, 255, 0, 0));
+  pixel(fb_top, 9, 15, c);  CHECK(IS(c, 0, 0, 0));
+  pixel(fb_top, 30, 15, c); CHECK(IS(c, 0, 0, 0));
+  pixel(fb_top, 100, 50, c); CHECK(IS(c, 255, 0, 0));
+  pixel(fb_top, 111, 50, c); CHECK(IS(c, 0, 255, 0));
+  pixel(fb_top, 100, 59, c); CHECK(IS(c, 0, 0, 255));
+  pixel(fb_top, 111, 59, c); CHECK(IS(c, 255, 255, 255));
+  pixel(fb_top, 112, 50, c); CHECK(IS(c, 0, 0, 0)); /* the padding is not drawn */
+  pixel(fb_top, 100, 60, c); CHECK(IS(c, 0, 0, 0));
+
+  /* Batching: the same texture over and over is one draw; 5000 quads are
+   * two (4096 a batch); alternating textures are a draw each. */
+  CHECK(g2d_begin(SCREEN_TOP));
+  for (int i = 0; i < 5000; i++)
+    g2d_rect((float)(i % 390), (float)(i / 390 % 230), 4, 4, 0x808080u, 255);
+  CHECK(g2d_end());
+  g2d_stats(&q, &b);
+  CHECK(q == 5000 && b == 2);
+  CHECK(g2d_begin(SCREEN_TOP));
+  for (int i = 0; i < 6; i++) {
+    g2d_rect(i * 20.0f, 0, 10, 10, 0x808080u, 255);
+    g2d_image(img, i * 20.0f, 20);
+  }
+  CHECK(g2d_end());
+  g2d_stats(&q, &b);
+  CHECK(q == 12 && b == 12);
+
+  /* Layers: higher on top whatever the order; equal layers in order. */
+  CHECK(g2d_begin(SCREEN_TOP));
+  g2d_layer(1);
+  g2d_rect(50, 50, 40, 40, 0xFF0000u, 255);
+  g2d_layer(0);
+  g2d_rect(60, 60, 40, 40, 0x0000FFu, 255);
+  g2d_rect(70, 70, 40, 40, 0x00FF00u, 255);
+  CHECK(g2d_end());
+  pixel(fb_top, 75, 75, c); CHECK(IS(c, 255, 0, 0));   /* red over both */
+  pixel(fb_top, 95, 95, c); CHECK(IS(c, 0, 255, 0));   /* green over blue */
+  pixel(fb_top, 65, 95, c); CHECK(IS(c, 0, 0, 255));
+
+  /* A sprite turned a quarter clockwise about its centre: its red top left
+   * goes to the top right; flipped across, the red is top right too. */
+  {
+    G2dSprite sp = g2d_sprite(img);
+    sp.x = 200; sp.y = 120;
+    sp.origin_x = 6; sp.origin_y = 5;
+    sp.scale_x = sp.scale_y = 4;
+    sp.angle = G3D_PI / 2;
+    CHECK(g2d_begin(SCREEN_TOP));
+    g2d_draw(&sp);
+    sp.angle = 0; sp.flip = G2D_FLIP_X; sp.x = 300;
+    g2d_draw(&sp);
+    CHECK(g2d_end());
+    save_fb("2d_sprite.bmp", fb_top);
+    /* Turned: 40 wide, 48 high about (200, 120); top right quarter red. */
+    pixel(fb_top, 200 + 15, 120 - 18, c); CHECK(IS(c, 255, 0, 0));
+    pixel(fb_top, 200 - 15, 120 - 18, c); CHECK(IS(c, 0, 0, 255));
+    pixel(fb_top, 200 + 15, 120 + 18, c); CHECK(IS(c, 0, 255, 0));
+    /* Flipped: 48 x 40 about (300, 120). */
+    pixel(fb_top, 300 + 18, 120 - 15, c); CHECK(IS(c, 255, 0, 0));
+    pixel(fb_top, 300 - 18, 120 - 15, c); CHECK(IS(c, 0, 255, 0));
+  }
+
+  /* Tint and alpha over black; added light. */
+  {
+    G2dSprite sp = g2d_sprite(img);
+    sp.x = 20; sp.y = 150; sp.scale_x = sp.scale_y = 4;
+    sp.color = 0x00FFFFu; sp.alpha = 128;
+    CHECK(g2d_begin(SCREEN_TOP));
+    g2d_draw(&sp);                                   /* white corner: cyan, half */
+    g2d_blend(G3D_ADD);
+    g2d_rect(200, 150, 30, 30, 0x006400u, 255);
+    g2d_rect(215, 150, 30, 30, 0x006400u, 255);
+    CHECK(g2d_end());
+    pixel(fb_top, 20 + 40, 150 + 30, c);
+    CHECK(NEAR(c[0], 0, 3) && NEAR(c[1], 128, 3) && NEAR(c[2], 128, 3));
+    pixel(fb_top, 205, 160, c); CHECK(IS(c, 0, 100, 0));
+    pixel(fb_top, 220, 160, c); CHECK(IS(c, 0, 200, 0));
+  }
+
+  /* A gradient and a line. */
+  CHECK(g2d_begin(SCREEN_TOP));
+  g2d_rect_gradient(0, 0, 400, 240, 0xFF0000u, 0x0000FFu, 255);
+  g2d_line(10, 200, 390, 200, 4, 0x00FF00u, 255);
+  CHECK(g2d_end());
+  pixel(fb_top, 50, 0, c); CHECK(c[0] > 250 && c[2] < 5);
+  pixel(fb_top, 50, 239, c); CHECK(c[2] > 250 && c[0] < 5);
+  pixel(fb_top, 200, 200, c); CHECK(IS(c, 0, 255, 0));
+
+  /* The camera: world (100, 0) at the screen's top left, twice the size. */
+  {
+    G2dCamera cam2 = {100, 0, 0, 0, 2, 0};
+    CHECK(g2d_begin(SCREEN_TOP));
+    g2d_camera(&cam2);
+    g2d_rect(110, 10, 5, 5, 0xFFFF00u, 255);
+    g2d_to_screen(110, 10, &x, &y);
+    CHECK(NEAR(x, 20, 1e-3f) && NEAR(y, 20, 1e-3f));
+    g2d_to_world(20, 20, &x, &y);
+    CHECK(NEAR(x, 110, 1e-3f) && NEAR(y, 10, 1e-3f));
+    g2d_camera(NULL);
+    g2d_rect(390, 230, 5, 5, 0x00FFFFu, 255);       /* the HUD, past the camera */
+    CHECK(g2d_end());
+    pixel(fb_top, 21, 21, c); CHECK(IS(c, 255, 255, 0));
+    pixel(fb_top, 29, 29, c); CHECK(IS(c, 255, 255, 0));
+    pixel(fb_top, 31, 31, c); CHECK(IS(c, 0, 0, 0));
+    pixel(fb_top, 392, 232, c); CHECK(IS(c, 0, 255, 255));
+    /* Turned a quarter: to_world undoes to_screen. */
+    cam2.angle = G3D_PI / 2; cam2.screen_x = 200; cam2.screen_y = 120;
+    CHECK(g2d_begin(SCREEN_TOP));
+    g2d_camera(&cam2);
+    g2d_to_screen(130, 40, &x, &y);
+    g2d_to_world(x, y, &x, &y);
+    CHECK(NEAR(x, 130, 1e-3f) && NEAR(y, 40, 1e-3f));
+    g2d_to_screen(110, 0, &x, &y);                /* +x turns to +y: down */
+    CHECK(NEAR(x, 200, 1e-3f) && NEAR(y, 140, 1e-3f));
+    CHECK(g2d_end());
+  }
+
+  /* Sheets, animations, tilemaps. */
+  {
+    GfxImage im = {32, 16, malloc(32 * 16 * 4)};
+    G2dSheet sh;
+    G2dTilemap *map;
+    G2dCamera cam2 = {37, 21, 0, 0, 1, 0};
+    G2dAnim a = {2, 3, 10, true}, once = {0, 4, 4, false};
+    for (int yy = 0; yy < 16; yy++)
+      for (int xx = 0; xx < 32; xx++)
+        im.pixels[yy * 32 + xx] = xx < 16 ? (xx < 8 ? 0xFFFF0000u : 0xFFFF8000u) : 0xFF0000FFu;
+    t = g2d_texture_from_image(&im);
+    free(im.pixels);
+    sh = g2d_sheet(t, 16, 16);
+    CHECK(sh.columns == 2 && sh.count == 2);
+    CHECK(g2d_sheet_frame(&sh, 1).x == 16 && g2d_sheet_frame(&sh, 3).x == 16);
+    CHECK(g2d_anim_frame(&a, 0) == 2 && g2d_anim_frame(&a, 0.15f) == 3 &&
+          g2d_anim_frame(&a, 0.35f) == 2);
+    CHECK(g2d_anim_frame(&once, 10) == 3 && g2d_anim_done(&once, 1.0f) &&
+          !g2d_anim_done(&once, 0.9f));
+    map = g2d_tilemap_new(&sh, 100, 100);
+    CHECK(map != NULL);
+    for (int ty = 0; ty < 100; ty++)
+      for (int tx = 0; tx < 100; tx++)
+        g2d_tilemap_set(map, tx, ty, ((tx + ty) & 1) + 1);
+    g2d_tilemap_set(map, 4, 2, 1 | G2D_TILE_FLIP_X);
+    g2d_tilemap_set(map, 5, 2, 0);
+    CHECK(g2d_tilemap_get(map, 0, 0) == 1 && g2d_tilemap_get(map, -1, 0) == 0);
+    CHECK(g2d_begin(SCREEN_TOP));
+    g2d_camera(&cam2);                     /* world (37, 21) at the top left */
+    g2d_tilemap_draw(map, 0, 0);
+    CHECK(g2d_end());
+    g2d_stats(&q, &b);
+    printf("tilemap: %d tiles drawn of 10000, %d draw\n", q, b);
+    CHECK(q > 300 && q <= 26 * 17 && b == 1);
+    save_fb("2d_tilemap.bmp", fb_top);
+    /* Tile (4, 2) is world 64..80 x 32..48, the screen's 27..43 x 11..27:
+     * flipped, so orange (the frame's right half) on its left. */
+    pixel(fb_top, 30, 15, c); CHECK(IS(c, 255, 128, 0));
+    pixel(fb_top, 39, 15, c); CHECK(IS(c, 255, 0, 0));
+    pixel(fb_top, 50, 15, c); CHECK(IS(c, 0, 0, 0));      /* (5, 2): none */
+    pixel(fb_top, 65, 5, c); CHECK(IS(c, 0, 0, 255));     /* (6, 1): blue */
+    pixel(fb_top, 20, 5, c); CHECK(IS(c, 255, 128, 0));   /* (3, 1): unflipped, orange right */
+    g2d_tilemap_free(map);
+    g3d_texture_free(t);
+  }
+
+  /* Text: FONT_MONO magnified, and a Figtree-style atlas font. */
+  CHECK(g2d_begin(SCREEN_TOP));
+  x = g2d_text(FONT_MONO, 10, 10, 3, 0xFFFFFFu, 255, "AB\nA");
+  CHECK(NEAR(x, 48, 1e-3f));
+  x = g2d_print(FONT_REGULAR, 100, 100, 0xFFFF00u, "I L");
+  CHECK(NEAR(x, 5 + 3 + 6, 1e-3f));
+  CHECK(g2d_end());
+  save_fb("2d_text.bmp", fb_top);
+  {
+    int lit = 0;
+    for (int yy = 10; yy < 34; yy++)
+      for (int xx = 10; xx < 34; xx++)
+        lit += lum(fb_top, xx, yy) > 600;
+    CHECK(lit > 40 && lit < 24 * 24);                 /* an A's pixels */
+    lit = 0;
+    for (int yy = 34; yy < 58; yy++)
+      for (int xx = 10; xx < 34; xx++)
+        lit += lum(fb_top, xx, yy) > 600;
+    CHECK(lit > 40);                                 /* the second line */
+  }
+  /* "I": two texels from x 101, rows from 101 (baseline 108 minus 7). */
+  pixel(fb_top, 101, 101, c); CHECK(IS(c, 255, 255, 0));
+  pixel(fb_top, 102, 106, c); CHECK(IS(c, 255, 255, 0));
+  pixel(fb_top, 103, 103, c); CHECK(IS(c, 0, 0, 0));
+  pixel(fb_top, 101, 107, c); CHECK(IS(c, 0, 0, 0));
+  /* "L" after "I " (advances 5 and 3): its foot along row 106. */
+  pixel(fb_top, 108, 101, c); CHECK(IS(c, 255, 255, 0));
+  pixel(fb_top, 111, 106, c); CHECK(IS(c, 255, 255, 0));
+  pixel(fb_top, 111, 104, c); CHECK(IS(c, 0, 0, 0));
+
+  /* The bottom screen: its own 320 x 240, the top left where it should be;
+   * the top screen is left alone. */
+  memset(fb_bot, 0x11, sizeof(fb_bot));
+  g2d_background(0x202040u);
+  CHECK(g2d_begin(SCREEN_BOTTOM));
+  g2d_image(img, 0, 0);
+  g2d_rect(300, 220, 20, 20, 0x00FF00u, 255);
+  g2d_rect(318, 0, 10, 10, 0xFFFFFFu, 255);          /* past the right edge */
+  CHECK(g2d_end());
+  save_bot("2d_bottom.bmp");
+  pixel(fb_bot, 0, 0, c); CHECK(IS(c, 255, 0, 0));
+  pixel(fb_bot, 11, 0, c); CHECK(IS(c, 0, 255, 0));
+  pixel(fb_bot, 0, 9, c); CHECK(IS(c, 0, 0, 255));
+  pixel(fb_bot, 319, 239, c); CHECK(IS(c, 0, 255, 0));
+  pixel(fb_bot, 319, 5, c); CHECK(IS(c, 255, 255, 255));
+  pixel(fb_bot, 160, 120, c); CHECK(IS(c, 0x20, 0x20, 0x40));
+  pixel(fb_top, 101, 101, c); CHECK(IS(c, 255, 255, 0)); /* still the text frame */
+
+  /* A target, drawn in 2D, then shown: its top left is the top left. */
+  t = g3d_target_new(64, 64);
+  CHECK(g2d_begin_target(t));
+  g2d_rect(0, 0, 16, 16, 0xFF0000u, 255);
+  g2d_image(t, 0, 0);                                 /* itself: refused */
+  CHECK(strstr(g3d_error(), "target") != NULL);
+  CHECK(g2d_end());
+  g2d_background(0x000000u);
+  CHECK(g2d_begin(SCREEN_TOP));
+  g2d_image(t, 300, 100);
+  CHECK(g2d_end());
+  pixel(fb_top, 304, 104, c); CHECK(IS(c, 255, 0, 0));
+  pixel(fb_top, 304, 150, c); CHECK(IS(c, 0x20, 0x20, 0x40)); /* the target's background */
+  pixel(fb_top, 304, 170, c); CHECK(IS(c, 0, 0, 0));
+
+  /* 2D inside a 3D frame: over the 3D, with the frame's pixels. A 2D frame
+   * draws no meshes, and each kind of frame ends with its own end. */
+  g3d_begin(&cam);
+  g3d_draw(floor_m, NULL);
+  g2d_rect(0, 200, 400, 40, 0x102030u, 255);
+  g2d_print(FONT_MONO, 4, 4, 0xFFFFFFu, "HUD");
+  CHECK(!g2d_end());
+  CHECK(g3d_end());
+  save_fb("2d_hud.bmp", fb_top);
+  pixel(fb_top, 200, 220, c); CHECK(IS(c, 0x10, 0x20, 0x30));
+  CHECK(g2d_begin(SCREEN_TOP));
+  g3d_draw(floor_m, NULL);
+  CHECK(strstr(g3d_error(), "2D frame") != NULL);
+  CHECK(!g3d_end());
+  CHECK(g2d_end());
+
+  g3d_texture_free(t);
+  g3d_texture_free(img);
+
+  /* A stretched (3D) texture still draws whole in 2D. */
+  img = quads_image(12, 10, false);
+  CHECK(!img->padded && img->w == 16 && img->h == 16);
+  CHECK(g2d_begin(SCREEN_TOP));
+  g2d_image(img, 100, 50);
+  CHECK(g2d_end());
+  pixel(fb_top, 101, 51, c); CHECK(IS(c, 255, 0, 0));
+  pixel(fb_top, 110, 58, c); CHECK(IS(c, 255, 255, 255));
+  pixel(fb_top, 112, 50, c); CHECK(IS(c, 0, 0, 0));
+  g3d_texture_free(img);
+}
+
 /* run.py passes the output folder; the models are in it. */
+/* g3dconv.py --2d against g2d_texture_from_image() of the same pixels: the
+   same texture, byte for byte, and the same settings. */
+static void test_g3t_2d(void) {
+  char path[400];
+  size_t n = 0;
+  u32 *raw;
+  G3dTexture *a, *b;
+  GfxImage img;
+  u32 bytes = 0;
+  snprintf(path, sizeof(path), "%s/sheet2d.argb", out_dir);
+  raw = fs_read_file(path, &n);
+  CHECK(raw && n >= 8);
+  if (!raw)
+    return;
+  img.w = (int)raw[0];
+  img.h = (int)raw[1];
+  img.pixels = raw + 2;
+  a = g2d_texture_from_image(&img);
+  snprintf(path, sizeof(path), "%s/sheet2d.g3t", out_dir);
+  b = g2d_texture_load(path);
+  printf("--2d .g3t: %s, %s\n", a ? "built" : g3d_error(), b ? "loaded" : g3d_error());
+  CHECK(a && b);
+  if (a && b) {
+    for (u32 w = a->w, h = a->h, l = 0; l <= a->levels; l++, w >>= 1, h >>= 1)
+      bytes += w * h * 4u;
+    printf("  %ux%u (%ux%u), %u mipmaps, padded %d/%d, smooth %d/%d\n", b->w, b->h, b->img_w,
+           b->img_h, b->levels, a->padded, b->padded, a->smooth, b->smooth);
+    CHECK(a->w == 32 && a->h == 16 && b->w == a->w && b->h == a->h && b->img_w == 20 &&
+          b->img_h == 12 && b->levels == a->levels && b->padded && !b->smooth &&
+          b->wrap_s == G3D_WRAP_CLAMP && b->wrap_t == G3D_WRAP_CLAMP &&
+          b->translucent == a->translucent && a->translucent);
+    CHECK(b->levels == a->levels && !memcmp(a->data, b->data, bytes));
+  }
+  g3d_texture_free(a);
+  g3d_texture_free(b);
+  free(raw);
+}
+
 int main(int argc, char **argv) {
   char p1[400], p2[400];
   static const char *const names[] = {"test_room", "player", "anim_test"};
@@ -681,6 +1069,8 @@ int main(int argc, char **argv) {
   test_lighting();
   test_culling();
   test_target();
+  test_2d();
+  test_g3t_2d();
   snprintf(p1, sizeof(p1), "%s/anim_test.glb", out_dir);
   test_animation(p1, "anim_glb.bmp");
   snprintf(p1, sizeof(p1), "%s/anim_test.g3d", out_dir);

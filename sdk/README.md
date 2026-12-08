@@ -2,8 +2,8 @@
 
 Apps for AuroraOS can be written in plain C as well as in
 [Auric](../auric-lang/README.md). A C app uses one header,
-[`include/aurora_app.h`](include/aurora_app.h), for the screens, 3D drawn by
-the GPU with stereoscopic 3D, input, sound, files, system information and the
+[`include/aurora_app.h`](include/aurora_app.h), for the screens, 2D and 3D drawn by
+the GPU (with stereoscopic 3D), input, sound, files, system information and the
 network (HTTP), and the whole C standard library besides:
 `printf()` writes to an on-screen console, `malloc()` has a 16 MB heap,
 `fopen()` reads and writes the SD card, `time()` reads the console's clock,
@@ -42,6 +42,7 @@ int main(void) {
 * [The API at a glance](#the-api-at-a-glance)
 * [The camera](#the-camera)
 * [3D](#3d)
+* [2D drawn by the GPU](#2d-drawn-by-the-gpu)
 * [Aurora Menu plugins](#aurora-menu-plugins)
 * [The C library](#the-c-library)
 * [Memory](#memory)
@@ -379,6 +380,7 @@ Everything is declared, with comments, in
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
 | 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`, `g3d_debug_view`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
+| 2D (GPU) | `g2d_begin`, `g2d_begin_target`, `g2d_end`, `g2d_background`, `g2d_texture_load`, `g2d_texture_from_image`, `g2d_layer`, `g2d_blend`, `G2dCamera`, `g2d_camera`, `g2d_to_screen`, `g2d_to_world`; images `G2dRect`, `g2d_image`, `g2d_image_part`, `g2d_image_scaled`, `G2dSprite`, `g2d_sprite`, `g2d_draw`; shapes `g2d_rect`, `g2d_rect_gradient`, `g2d_rect_outline`, `g2d_line`; text `g2d_print`, `g2d_text`; sheets `G2dSheet`, `g2d_sheet`, `g2d_sheet_frame`, `G2dAnim`, `g2d_anim_frame`, `g2d_anim_done`; tilemaps `g2d_tilemap_new`, `_free`, `_set`, `_get`, `_fill`, `_draw`; `g2d_stats` ([2D](#2d-drawn-by-the-gpu)) |
 | Maths | `Vec3`, `vec3`, `vec3_add`, `vec3_sub`, `vec3_scale`, `vec3_dot`, `vec3_cross`, `vec3_length`, `vec3_normalize`, `vec3_lerp`; `Mat4`, `mat4_identity`, `mat4_mul`, `mat4_translate`, `mat4_scale`, `mat4_rotate_x`/`y`/`z`, `mat4_rotate`, `mat4_transform`, `mat4_inverse`, `mat4_apply`, `mat4_apply_dir`; `G3D_PI`, `G3D_DEG` |
 | Camera | `cam_allowed`, `cam_start`, `cam_stop`, `cam_ready`, `cam_frame_seq`, `cam_frame_bgr`, `cam_draw`, `cam_save_bmp`, `cam_set_led`; `CAMERA_FRONT`, `CAMERA_BACK` ([The camera](#the-camera)) |
 | Network | `net_available`, `net_connect`, `net_connected`, `net_error`, `net_address`, `net_resolve`, `net_ping`, `net_on_wait`, `net_tcp_exchange`; `http_get`, `http_post`, `http_request`, `http_header`, `http_free`, `http_download`, `http_url_encode`; and BSD sockets ([Sockets](#sockets)) |
@@ -568,7 +570,9 @@ while (app_loop()) {
 ```
 
 **Sprites**: `g3d_sprite()` and `g3d_sprite_part()` draw a texture, or a part
-of it, in top-screen pixels over the 3D, scaled and faded by the GPU.
+of it, in top-screen pixels over the 3D, scaled and faded by the GPU. Since
+SDK 1.10 they are [2D drawing](#2d-drawn-by-the-gpu), and every `g2d_` call
+works inside a 3D frame the same way: text, shapes, sprite sheets, layers.
 `g3d_project()` says where a point of the world lands on the screen, for a
 sprite or a 2D label that follows something.
 
@@ -615,6 +619,109 @@ character walking, running and jumping around a level with collision, its
 clips following what it does, and a third-person camera kept out of the
 walls. [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) does the same
 with the OS's 3D code directly (`P3d9.c`), as a test of it.
+
+## 2D drawn by the GPU
+
+New in SDK 1.10. The `gfx_` functions draw with the CPU, a pixel at a time;
+the `g2d_` functions in [`include/aurora_2d.h`](include/aurora_2d.h) hand
+2D to the GPU instead, on the top screen, the bottom screen or a texture:
+sprites turned, scaled, tinted and faded, sprite sheets and animations,
+tilemaps of any size, a camera that scrolls, zooms and turns, layers,
+added light, and text in the OS's fonts. A screen full of sprites costs the
+CPU little more than writing down where they go.
+
+```c
+G3dTexture *hero = g2d_texture_load("romfs:/hero.png");
+G2dSheet sheet = g2d_sheet(hero, 16, 24);
+G2dAnim run = {.first = 2, .count = 4, .fps = 10, .loop = true};
+float t = 0;
+
+while (app_loop()) {
+  t += app_delta();
+  g2d_begin(SCREEN_TOP);
+  g2d_camera(&cam);                              /* the world */
+  g2d_tilemap_draw(level, 0, 0);
+  g2d_image_part(hero, g2d_sheet_frame(&sheet, g2d_anim_frame(&run, t)),
+                 x, y);
+  g2d_camera(NULL);                              /* the HUD */
+  g2d_print(FONT_BOLD, 8, 8, COLOR_WHITE, "Score %d", score);
+  g2d_end();
+
+  g2d_begin(SCREEN_BOTTOM);                      /* the other screen */
+  ...
+  g2d_end();
+}
+```
+
+**A frame** is drawn between `g2d_begin()` and `g2d_end()`, which draws it
+into the screen's backbuffer for the next `app_loop()` to show, like
+`g3d_end()`. It starts from the colour `g2d_background()` set (black at
+first) and replaces what was on the screen; `gfx_` drawing after `g2d_end()`
+goes on top. Both screens can have a frame each, one after the other.
+`g2d_begin_target()` draws into a render target (`g3d_target_new()`), which
+is then a texture for 2D or 3D. Inside a 3D frame, between `g3d_begin()` and
+`g3d_end()`, the same calls draw over the 3D: a game's HUD, the same for
+both eyes with the 3D slider up.
+
+**Textures** are the 3D ones (`G3dTexture`). `g2d_texture_load()` keeps a
+picture's pixels exactly: instead of stretching it to the power-of-two size
+the GPU needs, as `g3d_texture_load()` does, it puts it at the top left of a
+transparent canvas of that size, and draws it sharp. A part of it is a
+`G2dRect` in the picture's own pixels. `g3dconv.py --2d` makes the same
+texture as a `.g3t` file on a PC, so a big sprite sheet loads without PNG
+decoding; `g2d_texture_load()` takes `.g3t` files too, and 3D textures and
+render targets draw in 2D as well. At most 1024 x 1024 pixels.
+
+```
+py sdk/g3dconv.py hero_sheet.png --2d   # hero_sheet.g3t, pixels exact
+```
+
+**Drawing**: `g2d_image()`, `g2d_image_part()` and `g2d_image_scaled()` for
+the plain cases, and `g2d_draw()` for a `G2dSprite` with every option: an
+origin to place, turn and scale it about, flips, a colour multiplied in and
+alpha (`g2d_sprite()` fills one in). `g2d_rect()`, `g2d_rect_gradient()`,
+`g2d_rect_outline()` and `g2d_line()` draw shapes. `g2d_print()` and
+`g2d_text()` draw text in any of the `gfx_print()` fonts: each font's letters
+become a texture the first time it is used, smooth for the Figtree fonts and
+sharp for `FONT_MONO`, which stays crisp magnified. `g2d_blend(G3D_ADD)`
+adds what follows on top, for glows, fire and sparks.
+
+**Order**: what is drawn later goes on top, unless `g2d_layer()` says
+otherwise: a higher layer is always above a lower one, whatever order things
+are drawn in. Each frame starts at layer 0 with alpha blending.
+
+**Sprite sheets**: a `G2dSheet` cuts a texture into equal frames
+(`g2d_sheet()`, with a margin and spacing if the sheet has them), numbered
+across then down; `g2d_sheet_frame()` gives a frame's `G2dRect`. A
+`G2dAnim` is a run of frames at a rate, once or looping, and
+`g2d_anim_frame(&anim, seconds)` picks the frame to show, so an animation
+needs only a timer.
+
+**Tilemaps**: a `G2dTilemap` is a grid of tiles from a sheet (tile 0 is
+none, otherwise the frame + 1, with `G2D_TILE_FLIP_X` and `_Y` to mirror
+one). `g2d_tilemap_draw()` draws only the tiles in view, so a level can be
+any size; `g2d_tilemap_get()` reads the grid back for a game's collision.
+
+**The camera**: a `G2dCamera` shows a world bigger than the screen: the
+world point it looks at, where on the screen that goes, a zoom and a turn.
+Everything drawn after `g2d_camera(&cam)` goes through it, and after
+`g2d_camera(NULL)` drawing is in screen pixels again, for a HUD.
+`g2d_to_world()` turns a touch on the screen into a point of the world.
+
+**Speed.** Everything drawn is a textured rectangle (a quad). A frame's
+quads are sorted by layer and sent to the GPU in runs that share a texture
+and a blend: a few thousand quads that use a handful of textures are a
+handful of draws (`g2d_stats()` says how many of each). So keep a game's
+sprites on few textures: sprite sheets, a tileset, an atlas. Quads off the
+screen are dropped before they reach the GPU. The CPU still writes 160
+bytes for each quad in software floating point, so tens of thousands a
+frame is too many; a few thousand is fine.
+
+`g2d_` needs the GPU, so an app started from the Home Menu, Files or the
+Terminal. The [`sprites2d`](examples/sprites2d/main.c) example is a small
+platformer on both screens: a scrolling, zooming tilemap level with
+parallax hills, an animated hero, coins and sparks, a HUD, and a map of the
+level on the bottom screen.
 
 ## Aurora Menu plugins
 
@@ -737,6 +844,7 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 | [`examples/romfs_demo`](examples/romfs_demo/main.c) | files inside the app: a picture, a sound and text from its `romfs/` folder, read through `romfs:/` with `opendir()`, `fopen()`, `fs_read_file()`, `gfx_image_load()` and `snd_load()`; the bottom screen says which worked |
 | [`examples/sockets`](examples/sockets/main.c) | BSD sockets and `<dirent.h>`: a page over a TCP socket (A), the time from an NTP server over UDP (X), the data folder through `scandir()` (Y) |
 | [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, lit by a light that circles them, labels that follow them, a map drawn into a render target, stereoscopic 3D; a `model.g3d` or `model.glb` in its data folder is shown too, playing its first clip ([3D](#3d)) |
+| [`examples/sprites2d`](examples/sprites2d/main.c) | 2D drawn by the GPU: a small platformer with a tilemap level that scrolls and zooms, parallax hills, an animated hero from a sprite sheet, turning coins, sparks added as light and a HUD on the top screen, and a map of the level and the frames' numbers on the bottom screen, all `g2d_`; its pictures are inside it (`romfs/`, drawn by `make_art.py`; the tiles a `.g3t` from `g3dconv.py --2d`) ([2D](#2d-drawn-by-the-gpu)) |
 | [`examples/walker3d`](examples/walker3d/main.c) | a third-person character: walks, runs and jumps around a level with collision, its clips following what it does, with a camera the C-stick turns that stays out of walls; `level` and `player` (`.g3d` or `.glb`) from its data folder replace the built-in boxes |
 | [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) | a third-person 3D test written on the OS's 3D code directly: a skinned player walks around a room model, with collision and a camera that avoids walls; built with its own `build.py` |
 | [`examples/amenu_demo`](examples/amenu_demo/main.c) | an Aurora Menu plugin, not an app (`build --amenu`): a page that switches a status HUD on the top screen (see [`docs/amenu.md`](../docs/amenu.md)) |
@@ -834,7 +942,7 @@ sockets, so `include/` carries `<sys/socket.h>`, `<netinet/in.h>`,
 then builds a PICA200 command list from them with the OS's `P3d9.c`: the
 render target, the vertex shader (the OS's `model.v.pica`, kept assembled in
 `runtime/app_g3d_shader.h`), the backdrop, the solid meshes as drawn, the
-see-through ones sorted far to near, then the sprites. `gpu_p3d()` has the
+see-through ones sorted far to near, then the 2D. `gpu_p3d()` has the
 ARM11 core clear the GPU's render target, run the list and copy the frame into
 the top screen's backbuffer, all before it returns. The shader code block
 holds two programs, the OS's and the lit one (`runtime/g3d_lit.v.pica`); each
@@ -858,6 +966,24 @@ their skin, in fixed point, for the animator. Collision is
 [`tests/g3d`](tests/g3d/README.md), which runs it and rasterises the command
 lists it builds.
 
+**2D** (`runtime/app_g2d.c`) turns each `g2d_` call into quads: four
+corners already through the camera, a texture's coordinates, a top and a
+bottom colour, a layer and a blend. Quads wholly off the frame are dropped.
+At the frame's end they are sorted by layer (only when layers are mixed)
+and written once into memory the GPU reads: an index pattern shared by every
+quad, then the vertices, 40 bytes each (position, texture coordinate,
+colour), cut into runs wherever the texture or the blend changes. The
+command list `app_g3d.c` builds then draws each run with one indexed draw,
+the texture multiplied by the vertex colour, through the OS's own vertex
+shader. A 2D frame is a 3D frame with no meshes: the same `gpu_p3d()`
+clears, draws and copies it into the top screen's backbuffer. The bottom
+screen's framebuffer has the same layout, a column of 240 pixels at a time,
+so a bottom frame is drawn as a top one into the scratch buffer and its
+first 320 columns are copied across; no change to the ARM11 core was
+needed. Text comes from the fonts the runtime already has: the Figtree
+fonts' glyph atlas becomes a white texture whose alpha is the coverage, and
+the 8x8 font is drawn into a 128 x 64 texture.
+
 **Folders** through `<dirent.h>` use devkitARM's header, whose `DIR` is
 libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 `DIR` in over `fs_dir_open()`.
@@ -879,6 +1005,8 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_socket.c` | BSD sockets, `poll`, `select`, `fcntl`, `ioctl`, `getaddrinfo` and the address helpers |
 | `runtime/app_dirent.c` | `<dirent.h>` |
 | `include/aurora_3d.h` | the 3D API, included by `aurora_app.h` |
+| `include/aurora_2d.h` | the GPU 2D API, included by `aurora_app.h` |
+| `runtime/app_g2d.c` | GPU 2D: quads, sprites, shapes, text, sheets, tilemaps, the camera, sorting and runs |
 | `runtime/app_g3d.c`, `runtime/app_g3d.h` | 3D: maths, light, meshes, shapes, textures, render targets, frames, culling, command lists, stereo |
 | `runtime/app_g3d_model.c` | models: nodes, `.g3d` files, baking, skinning, animators |
 | `runtime/app_g3d_gltf.c` | glTF files read into the common model form |
@@ -902,13 +1030,15 @@ and `examples/videotest`. The first such build also compiles FFmpeg
 
 ## Limits
 
-* One screen layer each, 24-bit colour. 3D is on the top screen only, with
+* One screen layer each, 24-bit colour. 3D is on the top screen only (GPU
+  2D works on both), with
   one directional light (no point lights or shadows), no normal maps or
   per-pixel lighting, morph targets not played, and no stereoscopic depth on
   an Old 3DS yet ([3D](#3d)). The 3D was checked on a PC
   ([`tests/g3d`](tests/g3d/README.md)), and the `scene3d` and `walker3d`
   examples on a New 3DS (2026-12-06: lighting, culling, collision, the
-  C-stick, 60 fps); not yet on an Old 3DS.
+  C-stick, 60 fps); not yet on an Old 3DS. GPU 2D (SDK 1.10) was checked
+  on a PC the same way; it has not run on a console yet.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD

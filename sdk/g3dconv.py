@@ -4,6 +4,7 @@
     py sdk/g3dconv.py hero.gltf -o Hero.g3d     # .gltf with its .bin, images
     py sdk/g3dconv.py grass.png                 # grass.g3t
     py sdk/g3dconv.py pixel.png --sharp --clamp # pixel art, edges stretched
+    py sdk/g3dconv.py hero_sheet.png --2d       # exact pixels, for g2d_ (SDK 1.10)
     py sdk/g3dconv.py assets/                   # everything in a folder
 
 A .g3d file holds a model as the console's g3d_model_load() builds it from
@@ -11,7 +12,9 @@ glTF (sdk/runtime/app_g3d_gltf.c: the same nodes, parts, colours, skins and
 clips, by the same rules), with its textures already in the GPU's layout, so
 the console loads it without parsing JSON or decoding PNG and JPEG images:
 many times faster, and the work is done once, here. A .g3t file is one
-texture the same way, for g3d_texture_load(). The layouts are described in
+texture the same way, for g3d_texture_load(); made with --2d it is the
+picture as g2d_texture_load() builds it (not stretched, every pixel exact),
+and g2d_texture_load() and g3d_texture_load() both load either kind. The layouts are described in
 sdk/runtime/app_g3d_model.c (read_g3d) and app_g3d.c (load_g3t).
 
 Needs Python 3.8 or newer, and Pillow (py -m pip install pillow) for models
@@ -28,7 +31,7 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-__version__ = "1.0"
+__version__ = "1.1"
 
 G3D_OPAQUE, G3D_CUTOUT, G3D_ALPHA = 0, 1, 2
 PATH_T, PATH_R, PATH_S = 0, 1, 2
@@ -150,11 +153,22 @@ def image_pixels(data: bytes):
 
 class Texture:
     """As app_g3d.c's g3d_texture_from_image(): stretched to powers of two
-    (8..1024), mipmaps down to 8, every level tiled."""
+    (8..1024), mipmaps down to 8, every level tiled. With pad (2D, as
+    g2d_texture_from_image()): the picture is not stretched but put at the
+    top left of a transparent canvas of powers of two, so every pixel stays
+    exact; edges clamp and pixels stay sharp."""
 
-    def __init__(self, w, h, px, repeat_s=True, repeat_t=True, smooth=True):
+    def __init__(self, w, h, px, repeat_s=True, repeat_t=True, smooth=True, pad=False):
         tw, th = pot(w), pot(h)
-        lv = resample(px, w, h, tw, th)
+        if pad:
+            if w > tw or h > th:
+                raise ConvError("a picture for 2D is at most 1024 x 1024 pixels")
+            lv = [0] * (tw * th)
+            for y in range(h):
+                lv[y * tw:y * tw + w] = px[y * w:(y + 1) * w]
+            repeat_s = repeat_t = smooth = False
+        else:
+            lv = resample(px, w, h, tw, th)
         data = bytearray()
         levels = 0
         w2, h2 = tw, th
@@ -169,11 +183,13 @@ class Texture:
         self.levels = levels - 1
         self.wrap = (1 if repeat_s else 0) | (2 if repeat_t else 0)
         self.smooth = smooth
+        self.pad = pad
         self.data = bytes(data)
 
     def record(self) -> bytes:
+        flags = (1 if self.smooth else 0) | (2 if self.pad else 0)
         out = struct.pack("<4H4BI", self.w, self.h, self.img_w, self.img_h, self.levels,
-                          self.wrap, 1 if self.smooth else 0, 0, len(self.data)) + self.data
+                          self.wrap, flags, 0, len(self.data)) + self.data
         return pad4(out)
 
 
@@ -586,7 +602,8 @@ MODEL_EXT = {".glb", ".gltf"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tga", ".webp"}
 
 
-def convert(src: Path, out: Path | None, sharp: bool, clamp: bool, quiet: bool) -> Path:
+def convert(src: Path, out: Path | None, sharp: bool, clamp: bool, quiet: bool,
+            two_d: bool = False) -> Path:
     ext = src.suffix.lower()
     if ext in MODEL_EXT:
         out = out or src.with_suffix(".g3d")
@@ -600,10 +617,11 @@ def convert(src: Path, out: Path | None, sharp: bool, clamp: bool, quiet: bool) 
     if ext in IMAGE_EXT:
         out = out or src.with_suffix(".g3t")
         w, h, px = image_pixels(src.read_bytes())
-        t = Texture(w, h, px, not clamp, not clamp, not sharp)
+        t = Texture(w, h, px, not clamp, not clamp, not sharp, two_d)
         out.write_bytes(b"G3DT" + struct.pack("<I", 1) + t.record())
         if not quiet:
-            print(f"{src} -> {out}: {w}x{h} as {t.w}x{t.h}, {t.levels} mipmaps")
+            how = "on" if two_d else "as"
+            print(f"{src} -> {out}: {w}x{h} {how} {t.w}x{t.h}, {t.levels} mipmaps")
         return out
     raise ConvError(f"{src}: not a .glb, .gltf or picture")
 
@@ -614,6 +632,8 @@ def main(argv=None) -> int:
     ap.add_argument("-o", "--output", help="the output file (one input only)")
     ap.add_argument("--sharp", action="store_true", help="pictures: sharp pixels when magnified")
     ap.add_argument("--clamp", action="store_true", help="pictures: stretch the edges instead of repeating")
+    ap.add_argument("--2d", dest="two_d", action="store_true",
+                    help="pictures: for g2d_ drawing: not stretched, every pixel exact (implies --sharp --clamp)")
     ap.add_argument("-q", "--quiet", action="store_true")
     ap.add_argument("--version", action="version", version="g3dconv " + __version__)
     a = ap.parse_args(argv)
@@ -630,7 +650,7 @@ def main(argv=None) -> int:
     status = 0
     for f in files:
         try:
-            convert(f, Path(a.output) if a.output else None, a.sharp, a.clamp, a.quiet)
+            convert(f, Path(a.output) if a.output else None, a.sharp, a.clamp, a.quiet, a.two_d)
         except (ConvError, OSError, KeyError, IndexError, struct.error, ValueError) as e:
             print(f"{f}: {e}", file=sys.stderr)
             status = 1

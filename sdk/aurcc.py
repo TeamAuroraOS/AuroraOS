@@ -53,7 +53,7 @@ RUNTIME_SOURCES = [RUNTIME_DIR / n for n in (
     "app_sound.c", "app_cam.c", "app_fs.c", "app_sys.c", "app_syscalls.c",
     "app_net.c", "app_socket.c", "app_dirent.c", "app_g3d.c",
     "app_g3d_model.c", "app_g3d_gltf.c", "app_g3d_world.c", "app_cgltf.c",
-    "app_romfs.c")]
+    "app_romfs.c", "app_g2d.c")]
 # The OS's own code: drawing, GPU presents, touch, the timer, I2C (HOME, the
 # clock, the battery), FatFs and the SD driver, images, WAV, the crash screen,
 # the network (AppNet.c, with the join's request and WPA2 key, and HTTPS:

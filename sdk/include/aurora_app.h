@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define AURORA_SDK_VERSION "1.9"
+#define AURORA_SDK_VERSION "1.10"
 
 #define AURORA_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
 
@@ -661,5 +661,7 @@ void cam_set_led(bool on);
 
 /* 3D on the top screen, drawn by the GPU (SDK 1.8): g3d_, mat4_ and vec3_. */
 #include "aurora_3d.h"
+/* 2D on either screen, drawn by the GPU (SDK 1.10): g2d_. */
+#include "aurora_2d.h"
 
 #endif

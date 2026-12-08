@@ -68,7 +68,9 @@ Apps can be written in C with the SDK in [`sdk/`](../sdk/README.md): one
 header, `sdk/include/aurora_app.h`, for drawing on both screens (shapes, the
 OS's Figtree fonts, PNG/JPEG/BMP images with alpha), 3D on the top screen
 drawn by the GPU with stereoscopic 3D (from SDK 1.8: meshes, textures, glTF
-models, sprites; `sdk/include/aurora_3d.h`), buttons, touch and the
+models, sprites; `sdk/include/aurora_3d.h`), 2D drawn by the GPU on either
+screen (from SDK 1.10: sprites, sprite sheets, tilemaps, a camera, text;
+`sdk/include/aurora_2d.h`), buttons, touch and the
 circle pad, sound, files and system information, plus devkitARM's newlib for
 the C library (`printf` to an on-screen console, `malloc`, `fopen` on the SD
 card, `time`). `sdk/aurcc.py` compiles them with the OS's ARM9 flags, links
@@ -91,9 +93,11 @@ Examples: `sdk/examples/hello`, `demo` (shapes, fonts, painting, saving a
 BMP), `bricks` (a breakout game that keeps its high score), `net` (the
 network), `scene3d` (3D: textured shapes lit by the GPU, a see-through block,
 a sprite and labels, a map drawn into a render target, stereoscopic 3D, and a
-glTF or `.g3d` model from its data folder, animated) and `walker3d` (a
+glTF or `.g3d` model from its data folder, animated), `walker3d` (a
 character walking and jumping around a level, with collision, animation and
-a third-person camera).
+a third-person camera), `romfs_demo` (files inside the app) and `sprites2d`
+(a small platformer drawn by the GPU on both screens with `g2d_`: a
+tilemap level, parallax, an animated hero, sparks and a HUD).
 
 A C app has run on a New 3DS: the CPU stress test (`cpu-stress/`, 2026-10-08)
 drew both screens, read the buttons and the battery, and wrote its results

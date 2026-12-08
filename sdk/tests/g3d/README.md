@@ -1,8 +1,8 @@
-# The SDK's 3D on a PC
+# The SDK's 3D and GPU 2D on a PC
 
-`harness.c` builds the SDK's real 3D code (`sdk/runtime/app_g3d.c`,
-`app_g3d_model.c`, `app_g3d_gltf.c`, `app_g3d_world.c`, `app_cgltf.c` and the
-OS's `src/os/P3d9.c`) for a PC, draws scenes with it, and checks the
+`harness.c` builds the SDK's real 3D and 2D code (`sdk/runtime/app_g3d.c`,
+`app_g3d_model.c`, `app_g3d_gltf.c`, `app_g3d_world.c`, `app_g2d.c`,
+`app_cgltf.c` and the OS's `src/os/P3d9.c`) for a PC, draws scenes with it, and checks the
 results. `pica.c` stands in for `gpu_p3d()`: it decodes the PICA200 command
 lists the SDK builds, runs the vertex shader's assembled words through an
 interpreter, and rasterises the triangles, so the frames can be looked at.
@@ -13,8 +13,8 @@ python3 sdk/tests/g3d/run.py        # -v shows the compiler command
 
 `run.py` first writes `anim_test.glb` (a skinned, animated test model) with
 `make_models.py`, turns it and the 3D PlayTest's two models into `.g3d` files
-with `sdk/g3dconv.py` (which needs Pillow for the textured one), then builds
-and runs the harness.
+with `sdk/g3dconv.py` (which needs Pillow for the textured one), draws a small
+picture and turns it into a `--2d` `.g3t`, then builds and runs the harness.
 
 It needs a gcc that builds **32-bit** programs, since the SDK keeps GPU
 addresses in 32-bit words: `gcc -m32` (on Debian or Ubuntu, install
@@ -32,6 +32,12 @@ addresses in 32-bit words: `gcc -m32` (on Debian or Ubuntu, install
 | `target.bmp` | a scene drawn into a render target, then shown as a sprite |
 | `anim_glb.bmp`, `anim_g3d.bmp` | the skinned test model posed by an animator, loaded from `.glb` and from `.g3d` |
 | `model_test_room.bmp`, `model_player.bmp`, `model_anim_test.bmp` | each model from its `.glb` and its `.g3d` |
+| `2d_basic.bmp` | GPU 2D: rectangles and an image at exact pixels, a sprite's corners |
+| `2d_sprite.bmp` | a sprite turned about its middle, magnified four times, mirrored |
+| `2d_tilemap.bmp` | a 100 x 100 tilemap through a camera, one tile mirrored and one empty |
+| `2d_text.bmp` | the 8x8 font magnified three times, and a stand-in Figtree font |
+| `2d_hud.bmp` | 2D text over a 3D frame |
+| `2d_bottom.bmp` | a 2D frame on the bottom screen (320 x 240) |
 
 ## What it checks
 
@@ -60,7 +66,19 @@ addresses in 32-bit words: `gcc -m32` (on Debian or Ubuntu, install
   sliding along a wall, stopped by a high box, jumping onto it and landing,
   and not standing up under a low slab;
 * `.g3d` against glTF: each model's parts, vertices and indices the same
-  through both loaders.
+  through both loaders;
+* GPU 2D (`g2d_`): padded textures keeping pixels exact; drawing outside a
+  frame refused; rectangles and images landing on exact pixels; quads off
+  the screen dropped; 5,000 quads in two runs and alternating textures in
+  one run each; layers drawing above later quads; a turned, magnified and
+  mirrored sprite; tint, alpha and added light; gradients and lines; the
+  camera's zoom, offset and turn, and `g2d_to_world()` undoing it; sheets
+  and animations; a big tilemap drawing only its visible tiles in one run;
+  text in both kinds of font; the bottom screen and its background colour;
+  a frame drawn into a render target; a HUD inside a 3D frame; mixing up 2D
+  and 3D frames refused; a 3D texture drawn in 2D;
+* `g3dconv.py --2d` against `g2d_texture_from_image()` of the same pixels:
+  the same texture, byte for byte, with the same settings.
 
 `shader_check.py` is separate: it needs picasso (devkitPro's PICA200
 assembler), assembles `src/os/model.v.pica` and `sdk/runtime/g3d_lit.v.pica`
