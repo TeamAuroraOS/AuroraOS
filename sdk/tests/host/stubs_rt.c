@@ -3,6 +3,7 @@
  * need: the app started from the Home Menu, no HOME press, app time on the
  * simulated clock, and a lid tests can close. */
 #include "app_internal.h"
+#include "audio.h"
 #include "hostrt.h"
 #include "model.h"
 
@@ -21,6 +22,16 @@ void crash_poll_arm11(void) {}
 void app_gfx_direct(bool on) { (void)on; }
 
 void app_poll_home(void) { app_sock_tick(); }
+
+/* app_main.c's and Audio9.c's: the model core's version (model_reset()). */
+bool app_core(void) { return true; }
+uint32_t audio_version(void) {
+  return ((volatile AudioCtrl *)(uintptr_t)AUDIO_CTRL_ADDR)->version;
+}
+/* app_sound.c's hooks for the music. */
+void (*app_music_tick)(void);
+void (*app_music_leave)(void);
+bool app_music_stream;
 
 /* Time passes, and the core gets on, whenever the app reads the clock: a
  * loop that only polls the rings and the clock still ends. */

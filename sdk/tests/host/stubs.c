@@ -22,6 +22,14 @@ void os_cache_sync(void) {
   model_step();
 }
 
+/* The runtime's cache clean (app_start.s): the core sees what was written. */
+void os_dcache_clean_range(const void *p, u32 n) {
+  (void)p;
+  (void)n;
+  g_us += 1u;
+  model_step();
+}
+
 void gpu_wait_idle(void) {}
 
 /* devkitARM's delay loop: about 30 ns a pass at 134 MHz. */

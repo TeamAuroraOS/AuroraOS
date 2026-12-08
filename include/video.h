@@ -11,6 +11,10 @@
  * command slot. */
 
 #define AUDIO_VIDEO_VERSION 125 /* the first core that reads VideoMail */
+/* The first core that takes audio_live_vol, and keeps AUDIO_VOICE_ANY off the
+ * stream's two voices while it plays: what an app's music (SDK 1.11,
+ * sdk/runtime/app_music.c) uses for fades and pauses. */
+#define AUDIO_MUSIC_VERSION 157
 
 /* Strongly ordered for every ARM11 core, so it needs no cache handling there. */
 #define VIDEO_MAIL_ADDR 0x233E8000u
@@ -29,7 +33,13 @@ typedef struct {
   volatile uint32_t audio_vol;   /* 0x8000 is full */
   volatile uint32_t audio_seen;  /* core 0: the last seq it acted on */
   volatile uint32_t audio_start_us; /* core 0: now_us as the channels started */
+  /* Core 157: VIDEO_LIVE_VOL | a volume (0x8000 full) sets both channels'
+   * volume as they play, whenever it changes; zero is ignored. A new
+   * audio_seq takes it up again after audio_vol. */
+  volatile uint32_t audio_live_vol;
 } VideoMail;
+
+#define VIDEO_LIVE_VOL 0x80000000u
 
 /* FCRAM an app has to itself while its engine runs. The shared part is not
  * cached by the engine; the ARM9 cleans what it writes and invalidates what it

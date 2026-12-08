@@ -499,8 +499,12 @@ static void net_op(uint32_t op) {
   }
 }
 
+void (*model_hook)(void);
+
 void model_step(void) {
   AudioCtrl *a = ctl();
+  if (model_hook)
+    model_hook();
   if (a->cmd_seq != a->ack_seq) {
     if (a->cmd == AUDIO_CMD_WIFI_NET)
       net_op(a->arg0);

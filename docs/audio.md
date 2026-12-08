@@ -121,6 +121,8 @@ among voices 1 to 7: the next one whose start bit reads clear, or simply the
 next one. Whether that bit clears when a one-shot sound ends has not been
 checked on hardware; if it does not, the choice is plain round-robin, which is
 still correct. Voice 0 is never chosen, so a caller can keep it for music.
+While the stream plays (a video's sound, or an app's streamed music on
+voices 6 and 7), it chooses among voices 1 to 5 only (core 157).
 
 The command block holds a single request and the GPU uses it too, so a sender
 waits for the core's acknowledgement before returning. Otherwise a present
@@ -472,6 +474,17 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 157** (2026-12-08): for apps' streamed music (SDK 1.11,
+  `sdk/runtime/app_music.c`), which plays through the stream core 0 runs for
+  video: `VideoMail.audio_live_vol` (`include/video.h`), when it changes and
+  has `VIDEO_LIVE_VOL` set, sets both stream channels' volume as they play
+  (`audio11_stream_volume()`), so a fade or a pause is heard at once; a new
+  `audio_seq` takes it up again after `audio_vol`. And while the stream
+  plays, `AUDIO_VOICE_ANY` picks among voices 1 to 5, so an effect can no
+  longer take voice 6 or 7 and silence a side of a video's or a song's
+  sound. `AUDIO_MUSIC_VERSION` is 157. Older cores play the music too: the
+  runtime puts the volume into the samples and gives effects voices 1 to 5
+  itself.
 - **Core 156** (2026-12-07): Wi-Fi frames longer than 512 bytes go out as
   several byte-mode CMD53 writes (PR 59, Belligerently; fixes #58). Byte
   mode's count is 9 bits, so any frame padded past 512 bytes (a TCP segment

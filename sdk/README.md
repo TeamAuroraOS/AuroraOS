@@ -3,7 +3,7 @@
 Apps for AuroraOS can be written in plain C as well as in
 [Auric](../auric-lang/README.md). A C app uses one header,
 [`include/aurora_app.h`](include/aurora_app.h), for the screens, 2D and 3D drawn by
-the GPU (with stereoscopic 3D), input, sound, files, system information and the
+the GPU (with stereoscopic 3D), input, sound and streamed music, files, system information and the
 network (HTTP), and the whole C standard library besides:
 `printf()` writes to an on-screen console, `malloc()` has a 16 MB heap,
 `fopen()` reads and writes the SD card, `time()` reads the console's clock,
@@ -43,6 +43,7 @@ int main(void) {
 * [The camera](#the-camera)
 * [3D](#3d)
 * [2D drawn by the GPU](#2d-drawn-by-the-gpu)
+* [Music](#music)
 * [Aurora Menu plugins](#aurora-menu-plugins)
 * [The C library](#the-c-library)
 * [Memory](#memory)
@@ -377,6 +378,7 @@ Everything is declared, with comments, in
 | Console | `printf` and stdout/stderr, `con_init`, `con_clear`, `con_color`, `con_move`, `con_cols`, `con_rows`; ANSI `ESC[2J`, `ESC[K`, `ESC[row;colH` and colours |
 | Input | `hid_scan`, `hid_keys_down`, `hid_keys_held`, `hid_keys_up`, `hid_wait`, `hid_touch_held`/`down`/`up`, `hid_touch_x`/`y`, `hid_touch_in`, `hid_cpad`, `hid_cstick`, `hid_cstick_present`; `KEY_A` ... `KEY_Y`, `KEY_ZL`, `KEY_ZR`, `KEY_TOUCH`, `KEY_CPAD_*`, `KEY_CSTICK_*` |
 | Sound | `snd_load` (WAV), `snd_play`, `snd_play_volume`, `snd_music`, `snd_music_volume`, `snd_stop_music`, `snd_stop_sounds`, `snd_unload_all`, `snd_available` |
+| Music (streamed) | `music_play`, `music_play_once`, `music_stop`, `music_pause`, `music_resume`, `music_paused`, `music_playing`, `music_volume`, `music_get_volume`, `music_fade`, `music_fade_out`, `music_position`, `music_length`, `music_seek`, `music_loop`, `music_update`, `music_error`, `music_available`, `music_instant` ([Music](#music)) |
 | Files | stdio, plus `fs_read_file`, `fs_write_file`, `fs_exists`, `fs_is_dir`, `fs_mkdir` (with parents), `fs_dir_open`/`read`/`close`, `fs_available` |
 | System | `sys_millis`, `sys_micros`, `sys_sleep`, `sys_time`, `sys_battery`, `sys_battery_tenths`, `sys_battery_temperature`, `sys_battery_millivolts`, `sys_charging`, `sys_is_new3ds`, `sys_user_name`, `sys_language`, `sys_accent`, `sys_power_off`, `sys_reboot` |
 | 3D | `g3d_begin`, `g3d_begin_target`, `g3d_draw`, `g3d_draw_tinted`, `g3d_draw_model`, `g3d_draw_animator`, `g3d_sprite`, `g3d_sprite_part`, `g3d_end`, `g3d_background`, `g3d_project`, `g3d_stats`, `g3d_culled`, `g3d_init`, `g3d_error`; `G3dCamera`; meshes `g3d_mesh_new`, `g3d_mesh_update`, `g3d_mesh_free`, `g3d_mesh_texture`, `g3d_mesh_blend`, `g3d_mesh_alpha`, `g3d_mesh_cull`, `g3d_mesh_lighting`, shapes `g3d_mesh_cube`, `g3d_mesh_box`, `g3d_mesh_plane`, `g3d_mesh_sphere`; light `g3d_light`, `g3d_light_color`, `g3d_shade`, `g3d_debug_view`; textures `g3d_texture_load`, `g3d_texture_from_image`, `g3d_target_new`, `g3d_texture_smooth`, `g3d_texture_repeat`, `g3d_texture_free`; models `g3d_model_load`, `g3d_model_load_memory`, `g3d_model_mesh`, `g3d_model_bounds`, `g3d_model_node_find`, `g3d_model_node_matrix`, `g3d_model_clip_find`, `g3d_model_free`; animation `g3d_animator_new`, `g3d_animator_play`, `g3d_animator_update`, `g3d_animator_node_matrix`; collision `g3d_world_new`, `g3d_world_add_mesh`/`model`/`box`, `g3d_world_ray`, `g3d_world_ground`, `g3d_world_push_sphere`, `G3dBody`, `g3d_body_move`; stereo `g3d_stereo`, `g3d_stereo_on`, `g3d_eye_count`, `g3d_select_eye` ([3D](#3d)) |
@@ -723,6 +725,77 @@ platformer on both screens: a scrolling, zooming tilemap level with
 parallax hills, an animated hero, coins and sparks, a HUD, and a map of the
 level on the bottom screen.
 
+## Music
+
+New in SDK 1.11. `snd_music()` plays a WAV loaded whole into the sound
+pool, so a song is limited to what 10 MB holds as 16-bit PCM (under three
+minutes in mono, and stereo is mixed down). The `music_` functions stream a
+song instead: it stays in its file, in the app (`romfs:/`) or on the card,
+and is decoded a little at every `app_loop()`, in stereo, into 512 KB of
+memory however long it is.
+
+```c
+music_play("romfs:/level1.qoa");          /* loops */
+...
+music_fade(30, 0.5f);                     /* quieter under a dialogue */
+music_fade_out(2.0f);                     /* then it stops */
+music_play_once("romfs:/fanfare.qoa");
+```
+
+Songs are `.qoa` files ([QOA](https://qoaformat.org), "Quite OK Audio"): a
+fifth of the size of 16-bit WAV, so a 3-minute stereo song is about 4.7 MB,
+and simple enough to decode with integer arithmetic on the ARM9 as it plays
+(about 3% of it for a stereo song). `qoaconv.py` makes them on a PC:
+
+```
+py sdk/qoaconv.py song.wav                    # song.qoa beside it
+py sdk/qoaconv.py boss.mp3 -o romfs/boss.qoa  # MP3, OGG, FLAC... with ffmpeg
+py sdk/qoaconv.py boss.ogg --loop-start 12.5  # an intro, then loops from 12.5 s
+py sdk/qoaconv.py voice.wav --mono --rate 22050
+```
+
+It reads WAV itself and anything else through ffmpeg (on the `PATH`), and
+brings songs over 32,728 Hz, the rate the console's sound hardware mixes at,
+down to it. numpy makes it fast (seconds for a song, every frame at once);
+without numpy it encodes as the reference encoder does, sample by sample,
+which takes minutes. It prints the size and how close the result is to the
+original.
+
+**Looping**: `music_play()` loops, `music_play_once()` does not. A song can
+have an intro: `qoaconv.py --loop-start` (and `--loop-end`) store the loop in
+the file, and `music_loop(start, end)` changes it for the song that is
+playing. Going round is seamless: the loop's start is written straight after
+its end.
+
+**Control**: `music_pause()` and `music_resume()`, `music_seek()` to a point
+in seconds, `music_position()` and `music_length()`. `music_volume()` (0 to
+100, 62 at first, like `snd_music()`, so effects carry over it),
+`music_fade()` to a volume over some seconds, and `music_fade_out()`, which
+stops at the end. Starting another song replaces the one playing, with a fade
+of a few milliseconds. `music_error()` says why `music_play()` failed.
+
+**Effects and the rest of the sound**: music plays on voices 6 and 7 of the
+ARM11 core, a side each, so `snd_play()` effects and a `snd_music()` loop
+play over it. `snd_stop_sounds()` and `snd_unload_all()` leave it playing.
+A video uses the same two voices, so starting one stops the music.
+
+**The core**: music needs core 125 or later, whose sound stream it uses (the
+one video plays through). From core 157 the core also sets the music's
+volume as it plays, so fades and pauses are immediate, and keeps effects off
+its two voices; on an older core the volume goes into the samples as they
+are decoded, so a change is heard as far ahead as they have been decoded,
+up to two seconds. `music_instant()` says which.
+
+**Stalls**: about two seconds are decoded ahead, so a slow frame, or a load
+of up to two seconds between `app_loop()` calls, is not heard. A longer one
+goes quiet until the loop runs again, and past four seconds a moment of what
+played before can come round again. A loading screen that takes longer can
+call `music_update()` as it goes.
+
+The [`music`](examples/music/main.c) example is a jukebox: two songs inside
+it (one with an intro and a loop point), any `.qoa` files in its data folder,
+every control above, and an effect to play over the music.
+
 ## Aurora Menu plugins
 
 `aurcc` also builds plugins for the Aurora Menu: small relocatable binaries
@@ -845,6 +918,7 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 | [`examples/sockets`](examples/sockets/main.c) | BSD sockets and `<dirent.h>`: a page over a TCP socket (A), the time from an NTP server over UDP (X), the data folder through `scandir()` (Y) |
 | [`examples/scene3d`](examples/scene3d/main.c) | 3D: a textured cube over a tiled floor, a sphere, a see-through block, a glowing sprite, lit by a light that circles them, labels that follow them, a map drawn into a render target, stereoscopic 3D; a `model.g3d` or `model.glb` in its data folder is shown too, playing its first clip ([3D](#3d)) |
 | [`examples/sprites2d`](examples/sprites2d/main.c) | 2D drawn by the GPU: a small platformer with a tilemap level that scrolls and zooms, parallax hills, an animated hero from a sprite sheet, turning coins, sparks added as light and a HUD on the top screen, and a map of the level and the frames' numbers on the bottom screen, all `g2d_`; its pictures are inside it (`romfs/`, drawn by `make_art.py`; the tiles a `.g3t` from `g3dconv.py --2d`) ([2D](#2d-drawn-by-the-gpu)) |
+| [`examples/music`](examples/music/main.c) | streamed music: a jukebox of two songs made by `make_music.py` (one with an intro and a loop point stored by `qoaconv.py --loop-start`) and any `.qoa` files in its data folder, with play, play once, pause, seek (L/R or a tap on the bar), volume, fade out, and a sound effect over the music ([Music](#music)) |
 | [`examples/walker3d`](examples/walker3d/main.c) | a third-person character: walks, runs and jumps around a level with collision, its clips following what it does, with a camera the C-stick turns that stays out of walls; `level` and `player` (`.g3d` or `.glb`) from its data folder replace the built-in boxes |
 | [`examples/3D-PlayTest`](examples/3D-PlayTest/info.md) | a third-person 3D test written on the OS's 3D code directly: a skinned player walks around a room model, with collision and a camera that avoids walls; built with its own `build.py` |
 | [`examples/amenu_demo`](examples/amenu_demo/main.c) | an Aurora Menu plugin, not an app (`build --amenu`): a page that switches a status HUD on the top screen (see [`docs/amenu.md`](../docs/amenu.md)) |
@@ -984,6 +1058,24 @@ needed. Text comes from the fonts the runtime already has: the Figtree
 fonts' glyph atlas becomes a white texture whose alpha is the coverage, and
 the 8x8 font is drawn into a 128 x 64 texture.
 
+**Music** (`runtime/app_music.c`) uses the stereo stream core 0 runs for
+video (`Video11.c`, `Audio11.c`'s `audio11_stream()`): two looping rings of
+16-bit samples, one a side, on voices 6 and 7, started through `VideoMail`
+(`include/video.h`) without a command. Its rings come from the heap, 256 KB
+each (4 s at 32,728 Hz). CSND's position cannot be read, so where it has got
+to comes from core 0's clock in the mail and the rate CSND really runs at for
+that divider, as the video engine works it out. At every `app_loop()` the
+runtime silences what has been played and decodes ahead, up to two seconds:
+QOA keeps its predictor's state at the top of each frame of 5,120 samples,
+and every frame but the last is the same size, so a seek is one read and a
+short decode, and a loop is a seek done as the decoder reaches the loop's
+end. The decoder's inner loop does nothing but decode into a 1,024-sample
+buffer; copying into the rings, an older core's volume and the fade-in after
+a cut are separate. A cut (stop, pause, seek, another song) is made 2,048
+samples (62 ms) ahead of what is playing, with a 256-sample fade. The ARM9
+caches the mail, and core 0 writes into the same cache lines, so each field
+is invalidated before it is read or changed and cleaned straight after.
+
 **Folders** through `<dirent.h>` use devkitARM's header, whose `DIR` is
 libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 `DIR` in over `fs_dir_open()`.
@@ -1007,6 +1099,7 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `include/aurora_3d.h` | the 3D API, included by `aurora_app.h` |
 | `include/aurora_2d.h` | the GPU 2D API, included by `aurora_app.h` |
 | `runtime/app_g2d.c` | GPU 2D: quads, sprites, shapes, text, sheets, tilemaps, the camera, sorting and runs |
+| `runtime/app_music.c` | streamed music: the QOA decoder, the rings, loops, seeks, pauses, volume and fades |
 | `runtime/app_g3d.c`, `runtime/app_g3d.h` | 3D: maths, light, meshes, shapes, textures, render targets, frames, culling, command lists, stereo |
 | `runtime/app_g3d_model.c` | models: nodes, `.g3d` files, baking, skinning, animators |
 | `runtime/app_g3d_gltf.c` | glTF files read into the common model form |
@@ -1017,6 +1110,7 @@ libsysbase's; libsysbase is not linked, so `runtime/app_dirent.c` fills that
 | `runtime/app_syscalls.c` | newlib's system calls, `assert`, `abort` |
 | `aurcc.py` | the build tool |
 | `g3dconv.py` | turns glTF models and pictures into `.g3d` and `.g3t` files |
+| `qoaconv.py` | turns songs (WAV, or anything ffmpeg reads) into `.qoa` files for `music_play()` |
 | `romfs.py` | the files an app carries for `romfs:/`: the format, and `list`, `extract`, `set`, `strip` |
 
 ## Video
@@ -1038,7 +1132,10 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   ([`tests/g3d`](tests/g3d/README.md)), and the `scene3d` and `walker3d`
   examples on a New 3DS (2026-12-06: lighting, culling, collision, the
   C-stick, 60 fps); not yet on an Old 3DS. GPU 2D (SDK 1.10) was checked
-  on a PC the same way; it has not run on a console yet.
+  on a PC the same way, and its `sprites2d` example on a console
+  (2026-12-08). Streamed music (SDK 1.11) was checked on a PC against a
+  model of the core and CSND (`tests/host`, `test_music.c`); it has not run
+  on a console yet.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD

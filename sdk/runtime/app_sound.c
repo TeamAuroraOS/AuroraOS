@@ -4,6 +4,7 @@
  * picks a free one of voices 1..7 for each effect. */
 #include "app_internal.h"
 #include "audio.h"
+#include "video.h"
 #include "wav.h"
 
 extern void os_cache_sync(void);
@@ -18,6 +19,10 @@ extern void os_cache_sync(void);
 typedef struct {
   u32 addr, bytes, rate, flags;
 } Sound;
+
+void (*app_music_tick)(void);
+void (*app_music_leave)(void);
+bool app_music_stream;
 
 static Sound g_sounds[SOUNDS];
 static int g_count;
@@ -87,13 +92,28 @@ static void play(int h, u32 voice, int vol) {
   g_started = true;
 }
 
-void snd_play_volume(int h, int vol) { play(h, AUDIO_VOICE_ANY, vol); }
+/* Music plays on voices 6 and 7. From core 157 AUDIO_VOICE_ANY stays off
+ * them by itself; an older core is given voices 1 to 5 in turn. */
+static u32 effect_voice(void) {
+  static u32 next;
+  if (!app_music_stream || audio_version() >= AUDIO_MUSIC_VERSION)
+    return AUDIO_VOICE_ANY;
+  next = next % 5u + 1u;
+  return next;
+}
+
+void snd_play_volume(int h, int vol) { play(h, effect_voice(), vol); }
 void snd_play(int h) { snd_play_volume(h, 100); }
 void snd_music_volume(int h, int vol) { play(h, 0u | AUDIO_VOICE_LOOP, vol); }
 void snd_music(int h) { snd_music_volume(h, MUSIC_VOLUME); }
 
+/* Music's voices are its own while it streams (app_music.c stops them). */
+#define MUSIC_STREAM_MASK ((1u << 6) | (1u << 7))
+
 static void stop(u32 mask) {
-  if (g_started)
+  if (app_music_stream)
+    mask &= ~MUSIC_STREAM_MASK;
+  if (g_started && mask)
     app_core_post(AUDIO_CMD_VOICE_STOP, mask, 0, 0, 0);
 }
 
@@ -109,6 +129,8 @@ void snd_unload_all(void) {
 
 /* The samples sit in memory the Home Menu takes back. */
 void app_snd_leave(void) {
+  if (app_music_leave)
+    app_music_leave(); /* clears app_music_stream, so all eight stop */
   stop(AUDIO_VOICE_ALL);
   g_started = false;
 }

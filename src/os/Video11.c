@@ -8,9 +8,11 @@
 void gpu11_video_tick(VideoMail *m);
 void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate,
                     uint32_t vol);
+void audio11_stream_volume(uint32_t vol);
 
 static VideoMail *const m = (VideoMail *)VIDEO_MAIL_ADDR;
 static int live;
+static uint32_t live_vol; /* the last audio_live_vol acted on */
 
 void video11_tick(void) {
   if (m->magic != VIDEO_MAIL_MAGIC) {
@@ -29,6 +31,16 @@ void video11_tick(void) {
                    m->audio_vol);
     m->audio_start_us = core11_now_us();
     m->audio_seen = seq;
+    live_vol = 0; /* a live volume applies again over audio_vol */
+  }
+  {
+    /* Core 157: an app's music sets the volume as it plays (app_music.c). */
+    uint32_t v = m->audio_live_vol;
+    if (v != live_vol) {
+      live_vol = v;
+      if (v & VIDEO_LIVE_VOL)
+        audio11_stream_volume(v & 0xFFFFu);
+    }
   }
   gpu11_video_tick(m);
 }

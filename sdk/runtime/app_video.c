@@ -137,6 +137,8 @@ bool video_engine_start(void) {
   const SmpBlock *b;
 
   g_err = 0;
+  if (app_music_leave)
+    app_music_leave(); /* the engine takes the music's voices and mail */
   if (video_engine_running())
     return true;
   if (!app_core() || audio_version() < AUDIO_VIDEO_VERSION) {

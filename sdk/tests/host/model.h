@@ -25,6 +25,9 @@ enum {
 void model_reset(uint32_t version);
 /* One pass of the core's loop: a posted command, then the connection. */
 void model_step(void);
+/* Called at every step first, for a test's own model of more of the core
+ * (test_music.c: core 0's VideoMail and the sound channels). */
+extern void (*model_hook)(void);
 void model_dns(const char *name, uint32_t ip);
 void model_server(uint32_t ip, uint32_t port, int kind, uint32_t arg);
 /* Takes the network away (WifiShared.session 0, STATUS answers NOLINK). */

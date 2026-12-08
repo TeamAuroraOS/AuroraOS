@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define AURORA_SDK_VERSION "1.10"
+#define AURORA_SDK_VERSION "1.11"
 
 #define AURORA_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
 
@@ -328,6 +328,55 @@ void snd_stop_sounds(void);
 /* Stops everything and frees the pool; earlier handles become invalid. */
 void snd_unload_all(void);
 bool snd_available(void);
+
+/* Music (SDK 1.11): a .qoa file streamed from the card or romfs:/, in
+ * stereo, decoded a little at every app_loop() (about 3% of the CPU), so a
+ * song of any length takes 512 KB of memory, not its whole size. Make .qoa
+ * files with sdk/qoaconv.py from WAV, MP3, OGG, FLAC... (5:1 against 16-bit
+ * WAV). One song at a time, on voices of its own: effects and snd_music()
+ * play over it. About two seconds are decoded ahead, so a stall that long
+ * (a big load between app_loop() calls) is not heard; a longer one goes
+ * quiet, and past four seconds a moment of what played before can come
+ * round again, until the loop runs (or music_update()). Needs
+ * app_from_home(); fades and pauses are instant from core 157, and lag by up
+ * to two seconds on older cores. A video uses the same voices, so starting
+ * one stops the music. */
+
+/* Starts a song from the top, replacing the one playing. music_play() loops
+ * it (from the loop start qoaconv.py --loop-start stored, if any), and
+ * music_play_once() stops at its end. False, with music_error() saying why,
+ * if it cannot. */
+bool music_play(const char *path);
+bool music_play_once(const char *path);
+/* Stops at once (a few milliseconds' fade); music_fade_out() takes longer. */
+void music_stop(void);
+void music_pause(void);
+void music_resume(void);
+bool music_paused(void);
+/* True while a song plays or is paused; false once it is stopped or has
+ * played to its end. */
+bool music_playing(void);
+/* 0..100; 62 at first, as snd_music(), so effects carry over it. */
+void music_volume(int volume);
+int music_get_volume(void);
+/* To `volume` over `seconds`; music_fade_out() then stops. */
+void music_fade(int volume, float seconds);
+void music_fade_out(float seconds);
+/* Seconds into the song, its length, and a jump to a point in it. */
+float music_position(void);
+float music_length(void);
+void music_seek(float seconds);
+/* Where the playing song loops from and to, in seconds (end 0: its end),
+ * instead of what its file says. */
+void music_loop(float start, float end);
+/* app_loop() does this: decodes ahead of what plays. A long loading loop
+ * that does not run app_loop() can call it to keep the music going. */
+void music_update(void);
+const char *music_error(void);
+bool music_available(void);
+/* True when the OS's core sets the music's volume as it plays (core 157 on),
+ * so fades and pauses are instant rather than about two seconds late. */
+bool music_instant(void);
 
 /* Paths are on the SD card: "/Aurora/x.txt", "Aurora/x.txt", "sdmc:/..." and
  * "0:/..." all mean the same file, and "." and ".." work. The card is mounted

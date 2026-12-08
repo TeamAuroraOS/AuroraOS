@@ -120,6 +120,13 @@ void app_fs_close_all(void);
  * NULL for FONT_MONO or when the OS's fonts are not there; and FONT_MONO's
  * 8x8 glyph for `c` (0x20..0x7E, else NULL), a byte a row, bit 7 leftmost. */
 const struct Font *app_font(GfxFont f);
+
+/* Music (app_music.c), set by its first music_play(), so an app without
+ * music links none of it: decoding each app_loop(), and stopping as the app
+ * leaves or a video starts. app_music_stream: voices 6 and 7 are the music's. */
+extern void (*app_music_tick)(void);
+extern void (*app_music_leave)(void);
+extern bool app_music_stream;
 const u8 *app_mono_glyph(unsigned c);
 
 /* romfs:/, the files inside the app (app_romfs.c). Each returns 0 or a

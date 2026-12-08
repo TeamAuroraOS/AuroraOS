@@ -190,6 +190,10 @@ static void csnd_play_ch(uint32_t ch, uint32_t phys, uint32_t bytes,
 #define STREAM_L VOICE_CH(AUDIO_VOICES - 2u)
 #define STREAM_R VOICE_CH(AUDIO_VOICES - 1u)
 
+/* While the stream plays, AUDIO_VOICE_ANY keeps off its two voices (core 157;
+ * before, an effect could take one and silence a side). */
+static int stream_on;
+
 void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate,
                     uint32_t vol) {
   uint32_t reload;
@@ -197,6 +201,7 @@ void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate
                             CH_FORMAT_PCM16 | CH_REPEAT_LOOP);
   csnd_stop_ch(STREAM_L);
   csnd_stop_ch(STREAM_R);
+  stream_on = bytes != 0;
   if (!bytes)
     return;
   if (!vol || vol > 0x8000u)
@@ -219,26 +224,42 @@ void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate
   dsb();
 }
 
+/* The stream's volume as it plays (VideoMail.audio_live_vol, core 157): only
+ * the volume registers, so the channels carry on where they are. */
+void audio11_stream_volume(uint32_t vol) {
+  if (!stream_on)
+    return;
+  if (!vol || vol > 0x8000u)
+    vol = 0x8000u;
+  MMIO32(CSND_CH_VOL(STREAM_L)) = vol << 16;
+  MMIO32(CSND_CH_VOL(STREAM_R)) = vol;
+  dsb();
+}
+
 static void csnd_play(uint32_t phys, uint32_t bytes, uint32_t rate, uint32_t fmt,
                       int loop) {
   csnd_play_ch(0, phys, bytes, rate, fmt, loop, 0x8000u);
 }
 
-/* AUDIO_VOICE_ANY: the next of voices 1..7 whose channel reads idle, else
- * simply the next. Whether the start bit clears when a one-shot ends is
- * unverified; if it does not, this is plain round-robin. */
+/* AUDIO_VOICE_ANY: the next of voices 1..7 (1..5 while the stream plays)
+ * whose channel reads idle, else simply the next. Whether the start bit
+ * clears when a one-shot ends is unverified; if it does not, this is plain
+ * round-robin. */
 static uint32_t voice_next = 1;
 
 static uint32_t voice_pick(void) {
-  for (uint32_t i = 0; i < AUDIO_VOICES - 1u; i++) {
-    uint32_t v = 1u + (voice_next - 1u + i) % (AUDIO_VOICES - 1u);
+  uint32_t n = stream_on ? AUDIO_VOICES - 3u : AUDIO_VOICES - 1u;
+  if (voice_next > n)
+    voice_next = 1;
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t v = 1u + (voice_next - 1u + i) % n;
     if (!(MMIO16(CSND_CH_CNT(VOICE_CH(v))) & CH_START)) {
-      voice_next = 1u + v % (AUDIO_VOICES - 1u);
+      voice_next = 1u + v % n;
       return v;
     }
   }
   uint32_t v = voice_next;
-  voice_next = 1u + v % (AUDIO_VOICES - 1u);
+  voice_next = 1u + v % n;
   return v;
 }
 

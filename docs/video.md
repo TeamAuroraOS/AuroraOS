@@ -82,5 +82,9 @@ into a hidden framebuffer, goes on with its loop, and switches at the next blank
 - Do not draw on the top screen while a video plays. Present the bottom one only a
   few times a second: that present waits for a blank on core 0, holding up the frame
   and the Wi-Fi meanwhile.
-- `AUDIO_VOICE_ANY` can pick voices 6 and 7, which the sound uses.
+- Before core 157, `AUDIO_VOICE_ANY` can pick voices 6 and 7, which the sound
+  uses; from core 157 it keeps off them while the stream plays.
+- An app's streamed music (`music_`, SDK 1.11) plays through the same stream
+  and mail, so `video_engine_start()` stops it, and `music_play()` refuses
+  while a video engine runs.
 - FFmpeg's license: [`lib/ffmpeg/README.md`](../lib/ffmpeg/README.md).

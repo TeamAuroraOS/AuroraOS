@@ -298,6 +298,8 @@ bool app_loop(void) {
     g_fps_t0 = now;
   }
 
+  if (app_music_tick)
+    app_music_tick(); /* decodes ahead of what plays */
   hid_scan();
   return !g_quit;
 }

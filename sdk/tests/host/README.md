@@ -32,9 +32,10 @@ Stand-ins:
 | File | For |
 |------|-----|
 | `core_model.c`, `model.h` | the ARM11 core's network side: `AUDIO_CMD_WIFI_NET` with `STATUS`, `DNS`, `PING`, `TCP_BG`, `UDP_BIND`, `UDP_UNBIND` and `LEAVE`; the background TCP connection through the real `WifiTcp` rings and the UDP port through `WifiUdp`, the way `WiFi11.c` behaves (the `alive` watchdog, FIN and RST, what each core version lets run beside a connection); scripted servers and UDP peers behind it. It maps `0x23000000`-`0x24000000` at its real address. |
-| `stubs.c` | the OS: the timer, `os_cache_sync`, `delay`, TLS (not tested here), the join |
-| `stubs_rt.c`, `hostrt.h` | the runtime files not built here (`app_main.c`, `app_sys.c`, ...): an app started from the Home Menu at `g_host_app_path`, no HOME press, app time on the simulated clock, a lid a test can close, `host_frames()` for an idle frame loop |
+| `stubs.c` | the OS: the timer, `os_cache_sync`, `os_dcache_clean_range`, `delay`, TLS (not tested here), the join |
+| `stubs_rt.c`, `hostrt.h` | the runtime files not built here (`app_main.c`, `app_sys.c`, ...): an app started from the Home Menu at `g_host_app_path`, no HOME press, app time on the simulated clock, a lid a test can close, `host_frames()` for an idle frame loop, `app_core()`, `audio_version()` (the model core's) and `app_sound.c`'s music hooks |
 | `ramdisk.c` | the SD card: a RAM disk under the real FatFs, formatted FAT32 |
+| `model_hook` (`model.h`) | a test's own model of more of the core, called at every step: `test_music.c` models core 0's side of `VideoMail` and the two stream channels |
 | `check.h` | `CHECK`, `CHECK_EQ`, and scenarios, each run in a process of its own (`fork`), so what one leaves behind cannot change the next |
 
 Time is simulated: it moves on whenever the code under test reads the clock,
@@ -54,6 +55,7 @@ side share function names), and builds and parses UDP frames with it.
 | `test_dirent.c` | `app_dirent.c` over the real `app_fs.c` and FatFs |
 | `test_romfs.c` | `romfs:/` (`app_romfs.c`) through the real `app_fs.c`, `app_dirent.c`, FatFs and `wavload.c`, on an app made by `sdk/romfs.py` (`romfs_fixture()` in `run.py`): reading, seeking, names, folders, read-only, a missing or broken pack, a WAV |
 | `test_net11.c` | the core's UDP frames: `net_udp` and `net_rx` |
+| `test_music.c` | streamed music (`app_music.c`) through the real `app_fs.c`, `app_romfs.c` and FatFs, against a model of core 0's stream (the clock in `VideoMail`, starting the channels, `audio_live_vol`) and of CSND playing the rings: what the speakers would play, sample for sample, against songs made by `sdk/qoaconv.py` (`music_fixtures()` in `run.py`): playing from the card and from `romfs:/`, looping (whole, from a loop point in the file, changed with `music_loop()`), playing once, pause and resume, seek, a 3 s stall (silence after the two seconds ahead, never old sound), volume and fades, an older core (the volume in the samples), mono, a change of rate, errors |
 
 A new test is a `test_NAME.c` with a `SCENARIOS("NAME", S(f), ...)` line at the
 end; `run.py` finds it. Code it needs that is not built yet goes into `SOURCES`.

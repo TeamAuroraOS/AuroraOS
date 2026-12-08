@@ -30,6 +30,7 @@ SOURCES = [
     "sdk/runtime/app_net.c",
     "sdk/runtime/app_fs.c",
     "sdk/runtime/app_romfs.c",
+    "sdk/runtime/app_music.c",
     "src/wavload.c",
     "src/os/AppNet.c",
     "src/os/WiFiTcp.c",
@@ -130,6 +131,50 @@ def prepare() -> None:
     (inc / "sys" / "dirent.h").write_bytes(dirent.encode("ascii"))
     (inc / "dirent.h").write_bytes(b"#include <sys/dirent.h>\n")
     romfs_fixture(BUILD / "romfs_test.bin")
+    music_fixtures(BUILD / "music")
+
+
+def music_fixtures(out: Path) -> None:
+    """Songs made by sdk/qoaconv.py for test_music.c, each with its samples
+    as qoaconv.py decodes them (.raw, 16-bit, channels interleaved): what the
+    speakers should play. The tones change all the time, so any sample out
+    of place shows."""
+    import array
+    import math
+    sys.path.insert(0, str(ROOT / "sdk"))
+    import qoaconv
+    import romfs
+    out.mkdir(parents=True, exist_ok=True)
+
+    def tone(rate, secs, channels, seed):
+        n = int(rate * secs)
+        a = array.array("h", bytes(2 * n * channels))
+        for i in range(n):
+            t = i / rate
+            for c in range(channels):
+                f = 180.0 + 90.0 * c + 60.0 * t + seed
+                v = 0.45 * math.sin(2 * math.pi * f * t) + \
+                    0.2 * math.sin(2 * math.pi * (f * 2.01 + 7 * c) * t + seed)
+                a[i * channels + c] = int(v * 32767 * (0.6 + 0.4 * math.sin(3.1 * t + c)))
+        return a
+
+    songs = {
+        "song": (tone(32728, 3.3, 2, 0), 2, 32728, None),
+        "loop": (tone(32728, 2.5, 2, 3), 2, 32728, (32728, 65456)),  # 1.0 to 2.0 s
+        "mono": (tone(22050, 1.5, 1, 5), 1, 22050, None),
+    }
+    for name, (smp, ch, rate, loop) in songs.items():
+        q = qoaconv.encode(smp, ch, rate, loop)
+        (out / f"{name}.qoa").write_bytes(q)
+        (out / f"{name}.raw").write_bytes(qoaconv.decode_samples(q).tobytes())
+    app = (b"AURC" + struct_pack_header() + b"\0" * 300 + b"AIC1" + b"\0" * 2052)
+    (out / "app.bin").write_bytes(
+        romfs.attach(app, romfs.make([("music/song.qoa", (out / "song.qoa").read_bytes())])))
+
+
+def struct_pack_header() -> bytes:
+    import struct
+    return struct.pack("<8I", 36, 300, 0x22000000, 0x22000000, 0, 0, 0, 0)
 
 
 def romfs_fixture(out: Path) -> None:
@@ -165,6 +210,7 @@ def env() -> dict:
     e = dict(os.environ)
     e["PATH"] = str(MSYS_BIN) + os.pathsep + e.get("PATH", "")
     e["ROMFS_FIXTURE"] = str(BUILD / "romfs_test.bin")
+    e["MUSIC_FIXTURES"] = str(BUILD / "music")
     tmp = BUILD / "tmp"
     tmp.mkdir(exist_ok=True)
     for k in ("TMP", "TEMP", "TMPDIR"):
