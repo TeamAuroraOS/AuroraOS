@@ -223,6 +223,10 @@ static int wifi_cmd53(WifiShared *w, uint32_t func, uint32_t addr,
   uint16_t *h = (uint16_t *)buf;
   uint32_t t0 = wifi_now();
   int busy;
+  /* Byte mode's 9-bit count cannot say more than 512: a longer transfer
+   * would go out cut short, so it is refused. */
+  if (!blksz && len > 512u)
+    return -1;
   wifi_hb(w, WIFI_HB_DATA_WAIT, 0x0035u, addr << 9);
   while ((busy = (WB16(WR_STAT1) & WSTAT1_CMDBUSY) != 0) &&
          wifi_now() - t0 < WAIT_CMD_IDLE_US)
@@ -861,6 +865,8 @@ static void wifi_htc_disable_ints(WifiShared *w) {
 /* Every send and receive is padded to the block size: the target only
  * releases a frame once a whole block has moved. */
 #define HTC_BLOCK 128u
+/* The most one byte-mode CMD53 moves. */
+#define HTC_BYTE_MAX 512u
 
 static uint32_t htc_pad(uint32_t n) {
   return (n + (HTC_BLOCK - 1u)) & ~(HTC_BLOCK - 1u);
@@ -904,8 +910,21 @@ static int wifi_htc_send(WifiShared *w, uint8_t ep, uint8_t flags,
       wifi_cmd(w, &t, WCMD52, WCMD52_WR(1, 0x1000u - padded + i, b[i]));
     return 0;
   }
-  return wifi_cmd53(w, 1, 0x1000u - padded, frame, padded, 1, 1,
-                    block ? HTC_BLOCK : 0u, secure);
+  if (block)
+    return wifi_cmd53(w, 1, 0x1000u - padded, frame, padded, 1, 1,
+                      HTC_BLOCK, secure);
+  /* Byte mode's count is 9 bits (0 means 512), so a longer frame goes out as
+   * several writes of at most 512 bytes. The addresses still run up to the
+   * mailbox's end, where the target takes the last byte as the end of the
+   * frame. */
+  for (uint32_t off = 0; off < padded; off += HTC_BYTE_MAX) {
+    uint32_t n = padded - off < HTC_BYTE_MAX ? padded - off : HTC_BYTE_MAX;
+    int r = wifi_cmd53(w, 1, 0x1000u - padded + off, frame + off / 4u, n, 1,
+                       1, 0u, secure);
+    if (r != 0)
+      return r;
+  }
+  return 0;
 }
 
 /* Set by wifi_htc_recv when it read a frame, even one with no payload left
