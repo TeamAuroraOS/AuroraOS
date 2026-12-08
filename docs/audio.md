@@ -472,6 +472,14 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 156** (2026-12-07): Wi-Fi frames longer than 512 bytes go out as
+  several byte-mode CMD53 writes (PR 59, Belligerently; fixes #58). Byte
+  mode's count is 9 bits, so any frame padded past 512 bytes (a TCP segment
+  of more than 442 bytes) used to go out cut short and stall the connection;
+  `wifi_cmd53` now refuses a byte-mode transfer it cannot encode. See
+  [`wifi.md`](wifi.md), "The bus in network operations".
+- **Core 155** (2026-12-05): `wifi_pace()` turns the core's caches and the
+  L2 off for Wi-Fi work ([`wifi.md`](wifi.md), "Wi-Fi runs uncached").
 - **Core 154** (2026-12-02): the camera's orientation and colour order are
   chosen by model, so older consoles get PR 51's values back
   ([`camera.md`](camera.md)). Nothing else on the core.

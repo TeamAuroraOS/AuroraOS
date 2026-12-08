@@ -874,6 +874,15 @@ Since core 115, `wifi_net_op` switches the bus up for its operation
   block is still in the mailbox; any other failure took the block.
 - Only on a 1-bit bus (write styles 0 and 1), the width a failed CMD53
   resets the controller to.
+- **Frames over 512 bytes (core 156, PR 59).** A byte-mode CMD53 carries
+  its length in 9 bits (0 meaning 512), so until core 156 `wifi_htc_send`
+  sent any frame padded past 512 bytes cut short: a TCP segment of more than
+  442 bytes, and every retransmit of it, so the connection stalled (#58). It
+  now writes a longer frame in pieces of at most 512 bytes, the addresses
+  still ending at the mailbox's end, where the target takes the last byte as
+  the frame's end; `wifi_cmd53` refuses a byte-mode transfer over 512 bytes
+  instead of sending it short. Tested by the contributor on an Old 3DS: an
+  844 KB SFTP download arrived intact at 29.6 KB/s.
 - The poll while waiting for a frame is 1 ms instead of 10.
 
 `WifiShared` publishes the divider, whether CMD53 reads are on and the
