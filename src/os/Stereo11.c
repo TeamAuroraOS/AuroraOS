@@ -10,6 +10,7 @@
  * See docs/stereo3d.md. */
 #include "core11.h"
 #include "gpu.h"
+#include "barrier.h"
 
 #define PDC0 0x10400400u
 #define PDC_FB_FMT 0x70u
@@ -83,6 +84,7 @@ static int in3d;
 
 static int exp_on, exp_phase;
 static uint32_t exp_pattern, exp_last;
+static uint32_t exp_base; /* the ARM9's pattern, when tracking stops */
 
 static int i2c_wait(void) {
   for (uint32_t i = 0; i < I2C_POLLS; i++)
@@ -225,7 +227,7 @@ void stereo11_barrier(GpuShared *g, uint32_t flags, uint32_t pattern) {
         g->stereo &= ~0x100u;
       wdt_start();
     }
-    exp_pattern = pattern & 0xFFFu;
+    exp_pattern = exp_base = pattern & 0xFFFu;
     exp_phase = 0;
     exp_on = 1;
     exp_put(g, exp_pattern);
@@ -234,6 +236,16 @@ void stereo11_barrier(GpuShared *g, uint32_t flags, uint32_t pattern) {
     exp_put(g, 0); /* every unit transparent, no voltage across any */
   }
   dsb();
+}
+
+/* Head tracking (Cam11.c): the mask at barrier position `pos` from the next
+ * alternation on, or back to the ARM9's pattern for -1. 0 while the mask is
+ * not in use (2D, or not a New 3DS). */
+int stereo11_track(int pos) {
+  if (!exp_on)
+    return 0;
+  exp_pattern = pos < 0 ? exp_base : barrier_pattern(pos);
+  return 1;
 }
 
 /* For a core about to be parked: 2D, barrier off, mask clear. */

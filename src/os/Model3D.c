@@ -50,6 +50,7 @@ extern void os_dcache_flush(void);
  * distance to the screen plane, so the depth stays comfortable at any zoom:
  * nothing beyond the plane can separate more than this x 240 pixels. */
 #define EYE_FRAC    0.035f
+#define BARRIER_AUTO (-2) /* barrier_pos: head tracking moves it */
 
 enum { REND_GPU, REND_CPU };
 
@@ -518,7 +519,17 @@ static void draw_bottom(const Stats *s) {
               &ui_small);
 
   if (s->stereo && is_new3ds()) {
-    if (s->barrier_pos == STEREO_POS_FIXED) {
+    Ui3dTrack t;
+    if (s->barrier_pos == BARRIER_AUTO && ui3d_track_info(&t)) {
+      p = put_str(buf, t.found ? "Barrier: tracking, face at " :
+                               "Barrier: tracking, no face, at ");
+      p = put_int(p, t.barrier);
+      p = put_str(p, " (");
+      p = put_int(p, (int)(t.us / 1000u));
+      p = put_str(p, " ms)   X: next");
+    } else if (s->barrier_pos == BARRIER_AUTO) {
+      p = put_str(buf, "Barrier: tracking starting   X: next");
+    } else if (s->barrier_pos == STEREO_POS_FIXED) {
       p = put_str(buf, "Barrier: fixed pattern   X: next position");
     } else {
       p = put_str(buf, "Barrier: position ");
@@ -628,7 +639,8 @@ static void model_run(void) {
 
   st = (Stats){0};
   st.renderer = can_gpu ? REND_GPU : REND_CPU;
-  st.barrier_pos = STEREO_POS_FIXED;
+  /* Head tracking where there is some, else the position Settings keeps. */
+  st.barrier_pos = ui3d_tracking_wanted() ? BARRIER_AUTO : ui3d_barrier_centre();
   st.closest = -1;
 
   /* A first frame for both screens, so the slide in runs before loading. */
@@ -662,16 +674,31 @@ static void model_run(void) {
     st.slider_raw = stereo_slider_raw();
     st.level = can_3d ? stereo_slider(st.slider_raw) : 0;
     want = st.level > 0;
+    /* X: tracking (if it is on in Settings), then the twelve positions,
+     * then QTM's fixed pattern. */
     if ((k & BUTTON_X) && st.stereo && is_new3ds()) {
-      st.barrier_pos = st.barrier_pos + 1 >= STEREO_POSITIONS
-                           ? STEREO_POS_FIXED
-                           : st.barrier_pos + 1;
-      stereo_enable(1, st.barrier_pos);
+      if (st.barrier_pos == BARRIER_AUTO)
+        st.barrier_pos = 0;
+      else if (st.barrier_pos == STEREO_POS_FIXED)
+        st.barrier_pos = ui3d_tracking_wanted() ? BARRIER_AUTO : 0;
+      else if (st.barrier_pos + 1 >= STEREO_POSITIONS)
+        st.barrier_pos = STEREO_POS_FIXED;
+      else
+        st.barrier_pos++;
+      ui3d_track(st.barrier_pos == BARRIER_AUTO);
+      stereo_enable(1, st.barrier_pos == BARRIER_AUTO ? ui3d_barrier_centre()
+                                                      : st.barrier_pos);
     }
     if (want != st.stereo) {
       gpu_wait_idle();
-      if (stereo_enable(want, st.barrier_pos))
+      if (!want)
+        ui3d_track(0);
+      if (stereo_enable(want, st.barrier_pos == BARRIER_AUTO
+                                  ? ui3d_barrier_centre()
+                                  : st.barrier_pos))
         st.stereo = want;
+      if (st.stereo && st.barrier_pos == BARRIER_AUTO)
+        ui3d_track(1);
     }
 
     dt = timer_us_since(t_last);
@@ -740,6 +767,7 @@ static void model_run(void) {
     t_win = timer_ticks();
   }
 
+  ui3d_track(0);
   if (st.stereo) {
     gpu_wait_idle();
     stereo_enable(0, STEREO_POS_FIXED);

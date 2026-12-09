@@ -5,7 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Nintendo%203DS-red?logo=nintendo3ds&logoColor=white)
 ![Status](https://img.shields.io/badge/status-in%20development-yellow)
 
-Aurora is a custom OS for the Nintendo 3DS. **Current version: Beta 8 v0.1.7.1-everest**
+Aurora is a custom OS for the Nintendo 3DS. **Current version: Beta 9 v0.1.8-Pulsar**
 
 *Built using knowledge from GodMode9 and Luma source code.*
 
@@ -147,6 +147,10 @@ Aurora is licensed **GPL-3.0** (see `LICENSE`), with these exceptions:
 - The **Figtree** font is under the **SIL Open Font License 1.1** (Copyright 2022
   The Figtree Project Authors), in `assets/fonts/OFL.txt`. It covers the TTFs in
   `assets/fonts/` and the glyph atlases made from them in `Aurora/assets.pak`.
+- The **face model** for head tracking, `include/face_cascade.h`, is KU
+  Leuven's improved frontal face cascade (Puttemans, Ergun and Goedemé,
+  VISAPP 2017) as OpenCV ships it, under the **BSD licence** copied at the top
+  of that file; see `docs/stereo3d.md`.
 - **BearSSL** by Thomas Pornin is under the **MIT license**
   (`lib/bearssl/LICENSE.txt`).
 - The root certificates in `assets/certs/roots.pem` (and `src/os/TlsRoots.c`)

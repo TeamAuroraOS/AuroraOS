@@ -1514,6 +1514,16 @@ static const char *const T[STR_COUNT][LANG_COUNT] = {
     {"Other Settings", "Otros ajustes", "Autres param\u00E8tres",
      "Outras defini\u00E7\u00F5es"},
     /* STR_CLOSE        */ {"Close", "Cerrar", "Fermer", "Fechar"},
+    /* STR_HEAD_TRACKING */
+    {"Head tracking", "Seguimiento de la cara", "Suivi du visage",
+     "Seguimento do rosto"},
+    /* STR_3D_CENTRE */
+    {"3D position", "Posici\u00F3n 3D", "Position 3D", "Posi\u00E7\u00E3o 3D"},
+    /* STR_TRACK_DIR */
+    {"Tracking direction", "Sentido del seguimiento", "Sens du suivi",
+     "Sentido do seguimento"},
+    /* STR_NORMAL       */ {"Normal", "Normal", "Normal", "Normal"},
+    /* STR_REVERSED     */ {"Reversed", "Invertido", "Invers\u00E9", "Invertido"},
 };
 
 const char *L(StringId id) {
@@ -2681,6 +2691,7 @@ void user_config_defaults(UserConfig *cfg) {
   cfg->power_off = 0;
   cfg->camera_on = 0;
   cfg->autoboot = 0;
+  cfg->screen3d = 0;
 }
 
 static s16 get16(const u8 *p) { return (s16)(p[0] | (p[1] << 8)); }
@@ -2746,6 +2757,8 @@ int user_config_load(UserConfig *cfg) {
     cfg->camera_on = s_buf[USER_DAT_CAMERA] & 1u;
   if (br > USER_DAT_AUTOBOOT)
     cfg->autoboot = s_buf[USER_DAT_AUTOBOOT] & 1u;
+  if (br > USER_DAT_3D)
+    cfg->screen3d = s_buf[USER_DAT_3D] & 0x3Fu;
 
   if (cfg->language >= LANG_COUNT)
     cfg->language = LANG_ENGLISH;
@@ -2783,6 +2796,7 @@ int user_config_save(const UserConfig *cfg) {
   s_buf[USER_DAT_POWER] = cfg->power_off & 1u;
   s_buf[USER_DAT_CAMERA] = cfg->camera_on & 1u;
   s_buf[USER_DAT_AUTOBOOT] = cfg->autoboot & 1u;
+  s_buf[USER_DAT_3D] = cfg->screen3d & 0x3Fu;
   if (cfg->touch_set) {
     u8 *t = s_buf + USER_DAT_TOUCH;
     t[0] = 1;

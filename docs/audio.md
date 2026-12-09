@@ -474,6 +474,12 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 159** (2026-12-08): head tracking for the New 3DS's 3D.
+  `CAM_OP_TRACK` runs the front camera with its frames kept on the core,
+  each one searched for the viewer's face (`src/os/FaceTrack.c`) with the
+  camera port paused meanwhile, and the barrier moved to match
+  (`stereo11_track()`); `CamShared` gains the `track_*` fields. See
+  [`stereo3d.md`](stereo3d.md), "Head tracking".
 - **Core 158** (2026-12-08): `VideoMail.audio_pos` (`include/video.h`) is
   the physical address the stream's left channel is reading, read from its
   address register every pass while it plays (a playing channel's address

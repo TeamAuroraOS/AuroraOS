@@ -44,6 +44,11 @@
 /* Offset of the bootloader autoboot switch (1 = autoboot AuroraOS, 0 = boot menu). */
 #define USER_DAT_AUTOBOOT 55
 
+/* Offset of the 3D screen's settings: the barrier's centre position and head
+ * tracking (UI3D_CFG_* in ui3d.h). Older files have a zero here: the default
+ * centre, tracking on. */
+#define USER_DAT_3D 56
+
 enum {
   LANG_ENGLISH = 0,
   LANG_ESPANOL = 1,
@@ -71,6 +76,7 @@ typedef struct {
   u8   power_off;     /* the New 3DS stays at 268 MHz, without its L2 cache */
   u8   camera_on;     /* 1 = allow C SDK apps to use the camera (default 0) */
   u8   autoboot;      /* 1 = bootloader skips menu and boots AuroraOS directly */
+  u8   screen3d;      /* USER_DAT_3D */
 } UserConfig;
 
 void user_config_defaults(UserConfig *cfg);

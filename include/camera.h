@@ -40,7 +40,11 @@ enum {
   CAM_OP_STOP    = 0,
   CAM_OP_START   = 1,
   CAM_OP_CAPTURE = 2,
+  CAM_OP_TRACK   = 3, /* the front camera for head tracking (core 159) */
 };
+
+/* CamShared.track_flags, from the ARM9. */
+#define CAM_TRACK_REVERSE 0x1u /* the face moving right moves the barrier back */
 
 enum {
   CAM_ST_OFF       = 0,
@@ -66,11 +70,27 @@ typedef struct {
   volatile uint32_t swap_uv;     /* 1 = swap Cb/Cr (U/V) */
   volatile uint32_t yc_mode;     /* 0 = YUYV, 1 = UYVY, 2 = auto */
   volatile uint32_t app_allowed; /* 1 = C SDK apps allowed to use camera */
+  /* Head tracking (CAM_OP_TRACK, core 159): the ARM9 sets these three... */
+  volatile int32_t  track_centre;  /* barrier position straight ahead, 1/256 */
+  volatile uint32_t track_flags;   /* CAM_TRACK_* */
+  volatile int32_t  track_gain;    /* positions per half picture, 1/256 */
+  /* ...and the core reports, after each frame it looked at: */
+  volatile uint32_t tracking;      /* 1 while CAM_OP_TRACK runs */
+  volatile uint32_t track_found;   /* 1 if the last frame had a face */
+  volatile int32_t  track_x, track_y, track_size; /* its square, of 160 x 120 */
+  volatile int32_t  track_pos;     /* where the face puts the barrier, 1/256 */
+  volatile int32_t  track_barrier; /* the position shown, 0..11 */
+  volatile uint32_t track_frames;  /* frames looked at */
+  volatile uint32_t track_us;      /* how long the last one took */
+  volatile uint32_t track_windows; /* windows the detector tried in it */
 } CamShared;
 
 static inline volatile CamShared *cam_shared(void) {
   return (volatile CamShared *)CAM_SHARED_ADDR;
 }
+
+/* Posts a CAM_OP_* to the core and waits for its answer; no LEDs. */
+void camera_post(uint32_t op, uint32_t arg1);
 
 /* Built-in Home Menu Camera app (Capture + Gallery). */
 void camera_app_run(void);

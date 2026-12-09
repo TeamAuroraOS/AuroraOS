@@ -12,6 +12,8 @@
  */
 #include "camera.h"
 #include "core11.h"
+#include "barrier.h"
+#include "facetrack.h"
 
 /* ---- Hardware registers ------------------------------------------------- */
 #define PDN_CAM_CNT           0x10141224u
@@ -82,6 +84,7 @@ static uint8_t  g_p1;
 static uint8_t  g_p1_learned;
 static uint32_t g_active_cam;
 static int      g_streaming;
+static int      g_tracking; /* CAM_OP_TRACK: frames go to the face tracker */
 
 /* Async framing state (owned by cam11_tick) */
 static uint32_t g_pos;
@@ -500,11 +503,127 @@ static void cam_reset_framing(void) {
   g_last_data_us = core11_now_us();
 }
 
+/* ---- Head tracking -------------------------------------------------------- */
+
+/* The tracker's buffers (about 116 KB) live in the core's own memory. */
+static FtState g_ft;
+static int32_t g_pos_ema;    /* smoothed target position, 1/256, -1 = none */
+static int     g_barrier;    /* the position shown, -1 = the centre's */
+static uint32_t g_lost_us;   /* when the face was last seen */
+static uint32_t g_idle_frames;
+
+#define TRACK_HYST   40       /* 1/256 past the halfway point before a step */
+#define TRACK_LOST_US 1500000u /* then back to the centre */
+
+int stereo11_track(int pos); /* Stereo11.c */
+
+/* The shortest way from a to b round the twelve positions, 1/256. */
+static int32_t wrap_diff(int32_t a, int32_t b) {
+  int32_t d = b - a;
+  while (d > 6 * 256)
+    d -= 12 * 256;
+  while (d < -6 * 256)
+    d += 12 * 256;
+  return d;
+}
+
+static int32_t wrap_pos(int32_t p) {
+  p %= 12 * 256;
+  return p < 0 ? p + 12 * 256 : p;
+}
+
+/* Every frame, so a pattern the ARM9 sets meanwhile (3D off and on again)
+ * is followed again at once. */
+static void track_show(int pos) {
+  g_barrier = stereo11_track(pos) ? pos : -1;
+}
+
+static void track_frame(void) {
+  volatile CamShared *cs = cam_shared();
+  const uint32_t *src = (const uint32_t *)CAM_YUYV_ADDR;
+  uint32_t t0 = core11_now_us();
+  int32_t centre = cs->track_centre;
+  FtFace f;
+
+  /* With no face in view the whole picture is searched, which takes the
+   * longest; only every third frame then, so the core's other work (the
+   * GPU's presents above all) keeps its pace. */
+  if (!g_ft.last.found && (++g_idle_frames % 3u) != 0u) {
+    if (core11_now_us() - g_lost_us > TRACK_LOST_US && g_pos_ema >= 0) {
+      g_pos_ema = -1;
+      track_show(((wrap_pos(centre) + 128) >> 8) % 12);
+    } else if (g_barrier >= 0) {
+      track_show(g_barrier);
+    }
+    return;
+  }
+  if (cs->yc_mode == 2u)
+    cam_decide_order(src);
+  cs->luma_odd = (uint32_t)g_luma_odd;
+  ft_from_yuyv(g_ft.img, src, g_luma_odd, 0);
+  ft_detect(&g_ft, &f);
+
+  if (f.found) {
+    int32_t target = ft_position_256(f.cx16, centre, cs->track_gain,
+                                     (cs->track_flags & CAM_TRACK_REVERSE) != 0);
+    if (g_pos_ema < 0)
+      g_pos_ema = target;
+    else /* half way each frame: steady, and still a step in two frames */
+      g_pos_ema = wrap_pos(g_pos_ema + wrap_diff(g_pos_ema, target) / 2);
+    g_lost_us = t0;
+    {
+      int near = ((g_pos_ema + 128) >> 8) % 12;
+      if (g_barrier < 0 ||
+          wrap_diff(g_barrier * 256, g_pos_ema) > 128 + TRACK_HYST ||
+          wrap_diff(g_barrier * 256, g_pos_ema) < -128 - TRACK_HYST)
+        track_show(near);
+      else
+        track_show(g_barrier);
+    }
+    cs->track_x = f.x;
+    cs->track_y = f.y;
+    cs->track_size = f.size;
+    cs->track_pos = target;
+  } else if (core11_now_us() - g_lost_us > TRACK_LOST_US) {
+    g_pos_ema = -1;
+    track_show(((wrap_pos(centre) + 128) >> 8) % 12);
+  } else if (g_barrier >= 0) {
+    track_show(g_barrier); /* hold where it was for a moment */
+  }
+  cs->track_found = (uint32_t)f.found;
+  cs->track_barrier = g_barrier;
+  cs->track_windows = g_ft.windows;
+  cs->track_us = core11_now_us() - t0;
+  cs->track_frames = cs->track_frames + 1u;
+  cs->status = CAM_ST_LIVE;
+  dsb();
+}
+
+static void track_begin(void) {
+  volatile CamShared *cs = cam_shared();
+  ft_reset(&g_ft);
+  /* The mask's polarity keeps alternating while a frame is searched. */
+  g_ft.tick = stereo11_tick;
+  g_pos_ema = -1;
+  g_barrier = -1;
+  g_lost_us = core11_now_us();
+  cs->track_found = 0;
+  cs->track_frames = 0;
+  cs->track_barrier = -1;
+  cs->tracking = 1;
+  g_tracking = 1;
+}
+
 /* ---- Top-level commands & async tick ------------------------------------ */
 
 static void cam_stop_hw(void) {
   volatile CamShared *cs = cam_shared();
   g_streaming = 0;
+  if (g_tracking) {
+    g_tracking = 0;
+    cs->tracking = 0;
+    stereo11_track(-1); /* the ARM9's own pattern again */
+  }
   cam_port_stop();
   if (cs->chip_id) {
     cam_sensor_park(0x7Au);
@@ -622,6 +741,15 @@ void cam11_tick(void) {
         while (extra--)
           (void)cam_fifo_word();
 
+        if (g_pos >= CAM_FRAME_WORDS && g_tracking) {
+          /* The port waits while the frame is looked at, so the FIFO cannot
+           * overrun meanwhile; the next frame starts after the next gap. */
+          cam_port_stop();
+          track_frame();
+          cam_reset_framing();
+          cam_port_start();
+          return;
+        }
         if (g_pos >= CAM_FRAME_WORDS) {
           cam_deliver_frame();
           g_consec_overruns = 0;
@@ -648,8 +776,18 @@ void cam11_tick(void) {
 }
 
 void cam11_command(uint32_t op, uint32_t arg1) {
-  if (op == CAM_OP_START)
+  if (op == CAM_OP_START) {
+    if (g_tracking)
+      cam_stop_hw();
     cam_start_hw(arg1);
-  else if (op == CAM_OP_STOP)
+  } else if (op == CAM_OP_STOP) {
     cam_stop_hw();
+  } else if (op == CAM_OP_TRACK) {
+    if (g_tracking && g_streaming)
+      return; /* already watching */
+    cam_stop_hw();
+    cam_start_hw(CAM_FRONT);
+    if (g_streaming)
+      track_begin();
+  }
 }

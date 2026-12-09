@@ -23,6 +23,14 @@ The driver is a port of the camera code in Octoblimp's
 an `SPDX-License-Identifier: GPL-2.0` line; the README credits the project
 and ships its Apache-2.0 licence as `LICENSE-CAMDRIVER`.
 
+## Head tracking
+
+Since core 159 the core can also run the front camera for the New 3DS's head
+tracking (`CAM_OP_TRACK`): its frames stay on the core, no picture reaches
+the ARM9 and no light comes on. The OS does this while its screens are in 3D
+and stops it before the Camera app or an app starts; see
+[`stereo3d.md`](stereo3d.md), "Head tracking".
+
 ## The Camera app
 
 The camera icon in the Home Menu's top bar opens it (`home_camera()` in

@@ -5,6 +5,8 @@
 | Top screen 2D/3D mode, parallax barrier, New 3DS mask | `src/os/Stereo11.c` (ARM11) |
 | Stereo presents, mode-switch op | `src/os/Gpu11.c` (ARM11), `src/os/Gpu9.c` |
 | Model, 3D slider, 3D LED | `src/os/Stereo9.c`, `include/stereo.h` |
+| Barrier patterns and positions (QTM's) | `include/barrier.h` |
+| Head tracking | `src/os/FaceTrack.c` (the face finder, PC test in `tests/facetrack/`), `src/os/Cam11.c` (`CAM_OP_TRACK`), `src/os/Stereo11.c` (`stereo11_track`), `ui3d_track()` in `src/os/Ui3d.c` |
 | P3D command-list runner | `src/os/P3d11.c` (ARM11) |
 | Command-list builder | `src/os/P3d9.c`, `include/p3d.h` |
 | Vertex shader | `src/os/model.v.pica`, built by `tools/shbin2c.py` |
@@ -44,7 +46,7 @@ Console data is only needed for refinements, all optional:
 | Slider calibration (`SVR2` min/max) | HWCAL in NAND (`ro/sys/HWCAL0.dat`), config block `0x00120000` | exact slider ends; Aurora uses bounds that cover every console's factory range instead |
 | Backlight curves for 3D | HWCAL, block `0x00050002` | GSP makes the top screen brighter in 3D (half the pixels reach each eye); from core 119 Aurora does too, with libn3ds's default curve instead of the console's own ([`power.md`](power.md), "Screen brightness") |
 | 2D/3D switching delays | HWCAL, block `0x00050006` | a few frames; Aurora waits two frames |
-| New 3DS barrier centre | config block `0x00180001` (QTM calibration) | the head-tracking centre position; Aurora uses the fixed pattern, which needs none |
+| New 3DS barrier centre | config block `0x00180001` (QTM calibration) | the console's own centre position; Aurora keeps its own instead (Settings > Display & Sound > 3D position) |
 
 HWCAL sits in the console's encrypted NAND. libn3ds reads a copy dumped from
 the console to `sdmc:/3ds/HWCAL.dat` (a NAND browser such as GodMode9 can make
@@ -105,9 +107,16 @@ it can move, for "super-stable 3D". Per libctru `qtmc.h`:
    Liquid crystal held at one polarity carries a DC voltage; Nintendo's QTM
    alternates it at all times.
 
-Aurora uses the pattern QTM uses with super-stable 3D off, `111100000111`, and
-X on the 3D Model screen steps through QTM's twelve head-tracking positions in
-case another one suits a console better. The ARM11 owns the expander's bus
+The patterns and their order are QTM's own (`include/barrier.h`), read from
+its table in a dump of a console's QTM module (2026-12-08), so Aurora's
+position numbers are QTM's. Before that Aurora used libctru's list, which runs
+the other way round from QTM's, and a "fixed" pattern, `111100000111`, one
+unit off the one QTM really shows with super-stable 3D off, `111000001111`
+(between positions 5 and 6). On the first console tried the sharpest
+position straight on was 6 in QTM's numbering. Aurora now shows the position
+Settings keeps (Display & Sound > 3D position, 6 to begin with), and on a New
+3DS moves it with the viewer's head (below); X on the 3D Model screen steps
+through tracking, the twelve positions and QTM's fixed pattern. The ARM11 owns the expander's bus
 (the ARM9 never uses bus `0x10161000`). Its core loop, the vertical-blank waits
 and the P3D wait all call `stereo11_tick()`. That function times itself on the
 core's private watchdog, used as a free-running counter, and writes the next
@@ -142,6 +151,50 @@ part sits on the screen's surface and the rest goes behind it (see
 left eye is the negative offset. `p3d_persp_stereo_tilt()` puts this into
 citro3d's `Mtx_PerspStereoTilt` layout. The software renderer's `eye` and
 `conv` fields (`soft3d.h`) do the same in fixed point.
+
+## Head tracking (New 3DS)
+
+The mask has twelve positions because the slits must sit where the viewer's
+eyes are: a head that moves sideways by a twelfth of the distance between
+the eyes needs the next position. With the slider up on a New 3DS or New 3DS
+XL (and Settings > Display & Sound > Head tracking on, the default), the OS
+watches the viewer with the front camera, as super-stable 3D does:
+
+1. `ui3d_track(1)` asks the core for `CAM_OP_TRACK`: the front camera, 320 x
+   240, with its frames kept on the core instead of turned into pictures for
+   the ARM9 (`src/os/Cam11.c`). No light comes on (Nintendo's tracking shows
+   none either), and nothing leaves the core: each frame is looked at and
+   dropped.
+2. After each frame the camera port is paused, the frame halved to 160 x 120
+   grey, and searched for a face (`src/os/FaceTrack.c`): a frontal-face LBP
+   cascade over a pyramid of eleven or so sizes (each 1.1 times the last),
+   every 45 x 45 window, then the hits grouped as OpenCV groups them. Near the
+   last face it looks first, at sizes close to its own, about 5,000 windows;
+   with no face in view it searches everything, about 30,000, only every
+   third frame. The face's centre is kept to a sixteenth of a pixel, since a
+   pixel is half a position.
+3. The centre becomes a position the way QTM does it (constants read from its
+   dump): `position = centre + x * 38.1`, `x` running -1..1 across the
+   picture, 38.1 = 301 mm (the viewing distance QTM assumes) x 12 x tan(66.4
+   deg / 2) (the camera's field of view) / 62 mm (the eyes' distance). It is
+   smoothed (half way each frame), held unless it is 40/256 of a position past
+   the halfway point to the next (so it does not flicker between two), and
+   written as the mask's pattern from the next alternation on
+   (`stereo11_track()`). A face lost for 1.5 s puts the centre position back.
+4. Settings > Display & Sound > Tracking direction turns it round, in case the
+   camera's picture is mirrored the other way from what the barrier needs:
+   with it wrong, the 3D breaks up as soon as the head moves.
+
+The face model is KU Leuven's improved frontal face cascade (Puttemans,
+Ergun and Goedemé, VISAPP 2017) that OpenCV ships, BSD licence, turned into
+`include/face_cascade.h` by `tools/lbpcascade2c.py`. QTM itself uses a
+commercial face library and its own models; nothing of those is used. What
+was read from QTM is its pattern table and the numbers above.
+
+Not done: QTM lights an infrared LED beside the camera in the dark; how it
+switches it is not in QTM (it goes through the camera module's `cam:q`
+service), so tracking needs some light. The camera runs for as long as the
+OS's screens are in 3D, which costs battery, as super-stable 3D does.
 
 ## 3D on the OS's own screens
 
@@ -340,6 +393,18 @@ For the Home Menu and the other screens:
    it should start in 2D (or in its own 3D).
 9. GPU Test's last line says how long the last picture took to put together
    (`last ... us`); please report it, with a screen of the Home Menu.
+
+Head tracking (New 3DS):
+
+10. In Settings > Other Settings > 3D Model Test with the slider up, the
+    bottom screen should say `Barrier: tracking, face at N (M ms)` with your
+    face in front of the console, in some light. Move your head slowly left
+    and right: N should change and the 3D stay sharp. If it breaks up as soon
+    as you move, set Settings > Display & Sound > Tracking direction to the
+    other way and try again; please report which one works.
+11. If straight on is not the sharpest, change Settings > Display & Sound >
+    3D position (it shows at once with the slider up).
+12. Report the `M ms`: how long the core took over the last frame.
 
 | Symptom | Likely cause |
 |---------|--------------|

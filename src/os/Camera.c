@@ -50,11 +50,7 @@ static void cam_set_led(int on) {
 
 /* Send a camera command to ARM11 (Cam11.c) via AudioCtrl mailbox.
  * Always drains any async GPU blit first so AudioCtrl is never contended. */
-static void cam_cmd(u32 op, u32 arg1) {
-  if (op == CAM_OP_START)
-    cam_set_led(1);
-  else if (op == CAM_OP_STOP)
-    cam_set_led(0);
+void camera_post(u32 op, u32 arg1) {
   AudioCtrl *ct = (AudioCtrl *)AUDIO_CTRL_ADDR;
   if (!audio_ready())
     return;
@@ -70,6 +66,14 @@ static void cam_cmd(u32 op, u32 arg1) {
     if (ct->ack_seq == ct->cmd_seq)
       return;
   }
+}
+
+static void cam_cmd(u32 op, u32 arg1) {
+  if (op == CAM_OP_START)
+    cam_set_led(1);
+  else if (op == CAM_OP_STOP)
+    cam_set_led(0);
+  camera_post(op, arg1);
 }
 
 /* An app that crashed with the camera on left it streaming and the light on.

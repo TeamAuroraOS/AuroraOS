@@ -55,6 +55,29 @@ void ui3d_right_ready(void);
 /* The status bar just drew `h` rows at the top of VRAM_TOP_LA. */
 void ui3d_bar_drawn(int h);
 
+/* USER.dat byte 56 (USER_DAT_3D): the barrier's centre position plus one in
+ * the low four bits (0, as in older files, for the default), and switches. */
+#define UI3D_CFG_CENTRE   0x0Fu
+#define UI3D_CFG_NO_TRACK 0x10u /* head tracking off: the centre position only */
+#define UI3D_CFG_REVERSE  0x20u /* tracking the other way round */
+void ui3d_config(u8 v);
+
+/* The barrier position straight ahead, 0..11 (QTM's numbering, barrier.h). */
+int ui3d_barrier_centre(void);
+
+/* Head tracking: a New 3DS (or XL) with it switched on. ui3d_track() starts
+ * or stops the front camera watching for the viewer's face; the core then
+ * moves the barrier after every frame (Cam11.c). The OS's screens do this by
+ * themselves; the 3D Model viewer calls it as it enters and leaves 3D. */
+int ui3d_tracking_wanted(void);
+int ui3d_new3ds(void); /* the mask, its positions and the camera for it */
+void ui3d_track(int on);
+typedef struct {
+  int on, found, x, size, pos256, barrier;
+  u32 frames, us;
+} Ui3dTrack;
+int ui3d_track_info(Ui3dTrack *t);
+
 /* For Settings > About and the docs: presents seen and how long the last one
  * took to put together, in microseconds. */
 void ui3d_stats(u32 *composed, u32 *pairs, u32 *last_us);

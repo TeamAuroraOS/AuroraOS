@@ -16,6 +16,8 @@
  * put together again once it has stopped. */
 #include "ui3d.h"
 #include "anim.h"
+#include "barrier.h"
+#include "camera.h"
 #include "gpu.h"
 #include "stereo.h"
 #include "stereo2d.h"
@@ -24,6 +26,7 @@
 #include "ui.h"
 
 extern void os_dcache_flush(void);
+extern void os_cache_sync(void);
 
 /* The eyes the present reads: Model3D's two frames (its software backdrop and
  * its right eye), free whenever it is not running, and this is suspended
@@ -51,7 +54,71 @@ static u32 bar_ref[S2D_W];
 
 static u32 n_composed, n_pairs, last_us;
 
+/* USER.dat's 3D byte (ui3d_config) and the head tracking it asks for. */
+static u8 cfg_3d;
+static int tracking;
+
 static int active(void) { return ready && on && !suspended && level > 0; }
+
+int ui3d_barrier_centre(void) {
+  int c = (cfg_3d & UI3D_CFG_CENTRE) - 1;
+  return c >= 0 && c < BARRIER_POSITIONS ? c : BARRIER_CENTRE_256 / 256;
+}
+
+int ui3d_new3ds(void) {
+  StereoModel m = stereo_model();
+  return m == STEREO_MODEL_N3DS || m == STEREO_MODEL_N3DS_XL;
+}
+
+int ui3d_tracking_wanted(void) {
+  return !(cfg_3d & UI3D_CFG_NO_TRACK) && ui3d_new3ds();
+}
+
+void ui3d_config(u8 v) {
+  cfg_3d = v;
+  if (!on)
+    return;
+  /* In 3D now: the new centre at once, and tracking started or stopped. */
+  gpu_wait_idle();
+  stereo_enable(1, ui3d_barrier_centre());
+  ui3d_track(ui3d_tracking_wanted());
+}
+
+void ui3d_track(int want) {
+  volatile CamShared *cs = cam_shared();
+  if (want && !ui3d_tracking_wanted())
+    want = 0;
+  if (want == tracking) {
+    if (want) { /* the settings may have changed */
+      cs->track_centre = ui3d_barrier_centre() * 256;
+      cs->track_flags = (cfg_3d & UI3D_CFG_REVERSE) ? CAM_TRACK_REVERSE : 0u;
+    }
+    return;
+  }
+  if (want) {
+    cs->track_centre = ui3d_barrier_centre() * 256;
+    cs->track_gain = BARRIER_GAIN_256;
+    cs->track_flags = (cfg_3d & UI3D_CFG_REVERSE) ? CAM_TRACK_REVERSE : 0u;
+    camera_post(CAM_OP_TRACK, 0);
+  } else {
+    camera_post(CAM_OP_STOP, 0);
+  }
+  tracking = want;
+}
+
+int ui3d_track_info(Ui3dTrack *t) {
+  volatile CamShared *cs = cam_shared();
+  os_cache_sync();
+  t->on = tracking && cs->tracking;
+  t->found = (int)cs->track_found;
+  t->x = cs->track_x;
+  t->size = cs->track_size;
+  t->pos256 = cs->track_pos;
+  t->barrier = cs->track_barrier;
+  t->frames = cs->track_frames;
+  t->us = cs->track_us;
+  return t->on;
+}
 
 int ui3d_level(void) { return active() ? level : 0; }
 int ui3d_back_px(void) { return active() ? back_px : 0; }
@@ -152,6 +219,7 @@ static void depths(void) {
 static void leave(void) {
   if (!on)
     return;
+  ui3d_track(0);
   gpu_wait_idle();
   stereo_enable(0, STEREO_POS_FIXED);
   on = 0;
@@ -171,10 +239,11 @@ void ui3d_poll(void) {
     depths();
     if (!on) {
       gpu_wait_idle();
-      if (!stereo_enable(1, STEREO_POS_FIXED))
+      if (!stereo_enable(1, ui3d_barrier_centre()))
         return;
       on = 1;
       redo = 1;
+      ui3d_track(1);
     } else if (back_px != was_b || front_px != was_f) {
       redo = 1;
     }
@@ -208,6 +277,7 @@ void ui3d_suspend(int s) {
 
 void ui3d_off(void) {
   leave();
+  ui3d_track(0);
   ready = 0;
   gpu_present_hook = 0;
   g_ui_idle_hook = 0;

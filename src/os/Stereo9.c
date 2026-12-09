@@ -3,6 +3,7 @@
  * mcu_regmap.h; the New 3DS barrier patterns from libctru qtmc.h. See
  * docs/stereo3d.md. */
 #include "stereo.h"
+#include "barrier.h"
 #include "gpu.h"
 #include "i2c.h"
 
@@ -61,15 +62,9 @@ int stereo_slider(u8 raw) {
 }
 
 /* Twelve mask units, the leftmost in bit 11; 1 is opaque. */
-static u32 pattern(int pos) {
-  static const u16 ss3d[STEREO_POSITIONS] = {
-      0x0FC, 0x07E, 0x03F, 0x81F, 0xC0F, 0xE07,
-      0xF03, 0xF81, 0xFC0, 0x7E0, 0x3F0, 0x1F8,
-  };
-  if (pos < 0 || pos >= STEREO_POSITIONS)
-    return 0xF07; /* 111100000111: slits one unit narrower than the above */
-  return ss3d[pos];
-}
+/* QTM's patterns and order (barrier.h); STEREO_POS_FIXED is its pattern for
+ * super-stable 3D off. */
+static u32 pattern(int pos) { return barrier_pattern(pos); }
 
 int stereo_enable(int want, int pos) {
   StereoModel m = stereo_model();

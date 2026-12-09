@@ -14,7 +14,8 @@ ARM9 runs the OS; the ARM11 handles the hardware the ARM9 cannot reach.
 | HTTPS | `src/os/Tls.c` (the TLS client, over BearSSL in `lib/bearssl`), `src/os/TlsRoots.c` (the roots, made by `tools/mkroots.py` from `assets/certs/roots.pem`) | the TCP connection in `src/os/WiFi11.c` |
 | GPU | `src/os/Gpu9.c` | `src/os/Gpu11.c` |
 | GPU 3D pipeline (P3D) | `src/os/P3d9.c` (command lists) | `src/os/P3d11.c` (runs them) |
-| Stereoscopic top screen | `src/os/Stereo9.c` (slider, model), `src/os/Ui3d.c` and `src/os/Stereo2d.c` (the slider on the OS's own screens; PC test in `tests/ui3d/`) | `src/os/Stereo11.c` (mode, barrier) |
+| Head tracking (New 3DS) | `ui3d_track()` in `src/os/Ui3d.c` | `src/os/FaceTrack.c` (the face finder; PC test in `tests/facetrack/`), `src/os/Cam11.c`, `src/os/Stereo11.c` |
+| Stereoscopic top screen | `src/os/Stereo9.c` (slider, model), `src/os/Ui3d.c` and `src/os/Stereo2d.c` (the slider on the OS's own screens; PC test in `tests/ui3d/`), `include/barrier.h` (QTM's mask patterns) | `src/os/Stereo11.c` (mode, barrier) |
 | Codec bus (shared by audio + touch) | | `src/os/Codec11.c` |
 | Core entry and command loop | | `src/os/Core11.c` |
 | Aurora Menu (L + Down + Select) and plugin HUDs | `src/os/HomeMenu.c` (`home_system_menu`, OS screens), `src/os/AmenuLoader.c` (loads plugins) | `src/os/SystemMenu11.c` (inside apps, and every HUD) |

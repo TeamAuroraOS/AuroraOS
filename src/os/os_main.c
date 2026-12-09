@@ -462,6 +462,9 @@ typedef enum {
   SET_HOME_MUSIC,
   SET_SHOP_MUSIC,
   SET_MENU_SOUNDS,
+  SET_3D_TRACK,
+  SET_3D_CENTRE,
+  SET_3D_DIR,
   SET_TOUCHCAL,
   SET_WIFITEST,
   SET_GPUTEST,
@@ -574,6 +577,30 @@ static void settings_content(int id, u32 *asset, const unsigned char **icon,
       *icon = icon_music_bits; *name = L(STR_MENU_SOUNDS);
       *value = L(off ? STR_OFF : STR_ON); break;
     }
+    case SET_3D_TRACK:
+      *asset = ASSET_ICON_CUBE_32;
+      *icon = icon_cube_bits; *name = L(STR_HEAD_TRACKING);
+      *value = !ui3d_new3ds() ? "---"
+               : L((g_cfg.screen3d & UI3D_CFG_NO_TRACK) ? STR_OFF : STR_ON);
+      break;
+    case SET_3D_CENTRE: {
+      static char num[4];
+      int c = ui3d_barrier_centre();
+      *asset = ASSET_ICON_CUBE_32;
+      *icon = icon_cube_bits; *name = L(STR_3D_CENTRE);
+      num[0] = (char)(c >= 10 ? '1' : '0' + c);
+      num[1] = c >= 10 ? (char)('0' + c - 10) : 0;
+      num[2] = 0;
+      *value = ui3d_new3ds() ? num : "---";
+      break;
+    }
+    case SET_3D_DIR:
+      *asset = ASSET_ICON_CUBE_32;
+      *icon = icon_cube_bits; *name = L(STR_TRACK_DIR);
+      *value = !ui3d_new3ds() ? "---"
+               : L((g_cfg.screen3d & UI3D_CFG_REVERSE) ? STR_REVERSED
+                                                         : STR_NORMAL);
+      break;
     case SET_TOUCHCAL:
       *asset = ASSET_ICON_CONSOLE_32;
       *icon = icon_boot_bits; *name = L(STR_TOUCH_CAL);
@@ -893,9 +920,10 @@ typedef struct {
 
 static const u8 grp_internet[] = {SET_WIFI, SET_WIFITEST};
 static const u8 grp_display[] = {SET_THEME,         SET_ACCENT,
-                                 SET_BRIGHTNESS,    SET_STARTUP_SOUND,
-                                 SET_HOME_MUSIC,    SET_SHOP_MUSIC,
-                                 SET_MENU_SOUNDS};
+                                 SET_BRIGHTNESS,    SET_3D_TRACK,
+                                 SET_3D_CENTRE,     SET_3D_DIR,
+                                 SET_STARTUP_SOUND, SET_HOME_MUSIC,
+                                 SET_SHOP_MUSIC,    SET_MENU_SOUNDS};
 static const u8 grp_data[] = {SET_CLEAR_CACHE, SET_RESET};
 static const u8 grp_other[] = {SET_CLOCK,   SET_FULL_POWER, SET_CAMERA,
                                SET_AUTOBOOT, SET_TOUCHCAL,  SET_UPDATE,
@@ -1017,6 +1045,32 @@ static void camera_perm_toggle(void) {
 static void autoboot_toggle(void) {
   g_cfg.autoboot ^= 1u;
   ui_sound_select();
+  user_config_save(&g_cfg);
+  settings_draw(set_cur);
+}
+
+/* The 3D rows (New 3DS): head tracking on or off, the barrier's position
+ * straight ahead (Left / Right, or A for the next), and which way tracking
+ * moves it. They apply at once, so the screen in 3D shows the change. */
+static void screen3d_change(int id, int dir) {
+  u8 v = g_cfg.screen3d;
+  if (!ui3d_new3ds())
+    return;
+  if (id == SET_3D_TRACK) {
+    v ^= UI3D_CFG_NO_TRACK;
+  } else if (id == SET_3D_DIR) {
+    v ^= UI3D_CFG_REVERSE;
+  } else {
+    int c = ui3d_barrier_centre() + dir;
+    c = (c + 12) % 12;
+    v = (u8)((v & ~UI3D_CFG_CENTRE) | (u8)(c + 1));
+  }
+  g_cfg.screen3d = v;
+  ui3d_config(v);
+  if (id == SET_3D_CENTRE)
+    ui_sound_move();
+  else
+    ui_sound_select();
   user_config_save(&g_cfg);
   settings_draw(set_cur);
 }
@@ -3584,6 +3638,9 @@ static void settings_group(const SetGroup *g) {
       camera_perm_toggle();
     if (id == SET_AUTOBOOT && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
       autoboot_toggle();
+    if ((id == SET_3D_TRACK || id == SET_3D_DIR || id == SET_3D_CENTRE) &&
+        (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
+      screen3d_change(id, (k & BUTTON_DLEFT) ? -1 : 1);
     if ((k & BUTTON_A) || activate) {
       void (*sub)(void) = 0;
       switch (id) {
@@ -3596,6 +3653,9 @@ static void settings_group(const SetGroup *g) {
         case SET_FULL_POWER: full_power_toggle(); break;
         case SET_CAMERA:     camera_perm_toggle(); break;
         case SET_AUTOBOOT:   autoboot_toggle(); break;
+        case SET_3D_TRACK:
+        case SET_3D_CENTRE:
+        case SET_3D_DIR:     screen3d_change(id, 1); break;
         case SET_STARTUP_SOUND:
         case SET_HOME_MUSIC:
         case SET_SHOP_MUSIC:
@@ -3678,20 +3738,138 @@ static void sg_rect(int i, int *x, int *y, int *w, int *h) {
   *h = SG_TILE_H;
 }
 
-static void sg_top(void) {
+/* The selection ring: a spring per edge, so it glides between the rows and
+ * tiles and stretches to the size of each, with the small overshoot the
+ * other screens' rings have. */
+static AnimVal sg_rx, sg_ry, sg_rw, sg_rh;
+
+static void sg_ring_to(int sel, int jump) {
+  int x, y, w, h;
+  sg_rect(sel, &x, &y, &w, &h);
+  sg_rx.bounce = sg_ry.bounce = sg_rw.bounce = sg_rh.bounce = 1;
+  if (jump) {
+    anim_jump(&sg_rx, x);
+    anim_jump(&sg_ry, y);
+    anim_jump(&sg_rw, w);
+    anim_jump(&sg_rh, h);
+  } else {
+    anim_to(&sg_rx, x);
+    anim_to(&sg_ry, y);
+    anim_to(&sg_rw, w);
+    anim_to(&sg_rh, h);
+  }
+}
+
+static int sg_ring_step(int ms) {
+  int m = anim_step(&sg_rx, ms);
+  m |= anim_step(&sg_ry, ms);
+  m |= anim_step(&sg_rw, ms);
+  m |= anim_step(&sg_rh, ms);
+  return m;
+}
+
+/* Up to two lines of `names`, joined with commas, centred at `y`; what does
+ * not fit ends the second line with "...". */
+static void sg_names(volatile u8 *fb, int y, const u8 *ids, int n) {
+  char line[2][96];
+  int ln = 0, len[2] = {0, 0}, maxw = TOP_SCREEN_WIDTH - 48;
+  line[0][0] = line[1][0] = 0;
+  for (int i = 0; i < n && ln < 2; i++) {
+    const unsigned char *icon;
+    const char *name, *value;
+    u32 asset;
+    char try_[96];
+    int tl = 0;
+    settings_content(ids[i], &asset, &icon, &name, &value);
+    for (int k = 0; k < len[ln]; k++)
+      try_[tl++] = line[ln][k];
+    if (tl) {
+      try_[tl++] = ',';
+      try_[tl++] = ' ';
+    }
+    for (const char *q = name; *q && tl < 90; q++)
+      try_[tl++] = *q;
+    try_[tl] = 0;
+    if (ui_tw(&ui_font, try_) <= maxw || !len[ln]) {
+      for (int k = 0; k <= tl; k++)
+        line[ln][k] = try_[k];
+      len[ln] = tl;
+      continue;
+    }
+    if (ln == 1) { /* full: say there is more */
+      char cut[104];
+      int cl = len[1];
+      for (int k = 0; k < cl; k++)
+        cut[k] = line[1][k];
+      cut[cl++] = ',';
+      cut[cl++] = ' ';
+      cut[cl++] = '.';
+      cut[cl++] = '.';
+      cut[cl++] = '.';
+      cut[cl] = 0;
+      ui_fit(line[1], sizeof(line[1]), &ui_font, cut, maxw);
+      ln = 2;
+      break;
+    }
+    ln = 1;
+    i--; /* this name starts the next line */
+  }
+  for (int k = 0; k < 2; k++)
+    if (line[k][0])
+      ui_text_mid(fb, TOP_SCREEN_WIDTH / 2, y + k * (ui_th(&ui_font) + 4),
+                  TOP_SCREEN_HEIGHT, line[k], COLOR_HM_TEXT2, COLOR_HM_BG_BOT,
+                  &ui_font);
+}
+
+/* The top screen describes what is chosen, as the 3DS's does: its icon and
+ * name, then what is in it. Does not present. */
+static void sg_top_draw(int sel) {
+  volatile u8 *fb = VRAM_TOP_LA;
+  u32 asset = ASSET_ICON_SETTINGS_64;
+  const unsigned char *icon = icon_settings_bits;
+  const char *title = L(STR_SYSTEM_SETTINGS);
   hm_top_static();
-  ui_icon(VRAM_TOP_LA, (TOP_SCREEN_WIDTH - 96) / 2, 40, 96, TOP_SCREEN_HEIGHT,
-          ASSET_ICON_SETTINGS_64, icon_settings_bits, COLOR_WHITE);
-  ui_text_mid(VRAM_TOP_LA, TOP_SCREEN_WIDTH / 2, 144, TOP_SCREEN_HEIGHT,
-              L(STR_SYSTEM_SETTINGS), COLOR_WHITE, COLOR_HM_BG_BOT, &ui_title);
-  ui_text_mid(VRAM_TOP_LA, TOP_SCREEN_WIDTH / 2, 184, TOP_SCREEN_HEIGHT,
-              AURORA_VERSION, COLOR_HM_TEXT2, COLOR_HM_BG_BOT, &ui_small);
-  screen_present_top();
+  if (sel == 0) {
+    asset = ASSET_ICON_USER_64;
+    icon = 0;
+    title = L(STR_AC_TITLE);
+  } else if (sel >= 1 && sel <= SET_GROUPS) {
+    asset = set_groups[sel - 1].asset64;
+    icon = set_groups[sel - 1].icon;
+    title = L(set_groups[sel - 1].title);
+  }
+  ui_icon(fb, (TOP_SCREEN_WIDTH - 80) / 2, 38, 80, TOP_SCREEN_HEIGHT, asset,
+          icon, COLOR_WHITE);
+  ui_text_mid(fb, TOP_SCREEN_WIDTH / 2, 128, TOP_SCREEN_HEIGHT, title,
+              COLOR_WHITE, COLOR_HM_BG_BOT, &ui_title);
+  if (sel == 0) {
+    const unsigned char *ic;
+    const char *name, *value;
+    u32 as;
+    settings_content(SET_ACCOUNT, &as, &ic, &name, &value);
+    ui_text_mid(fb, TOP_SCREEN_WIDTH / 2, 170, TOP_SCREEN_HEIGHT, value,
+                COLOR_HM_TEXT2, COLOR_HM_BG_BOT, &ui_font);
+  } else if (sel >= 1 && sel <= SET_GROUPS) {
+    sg_names(fb, 166, set_groups[sel - 1].ids, set_groups[sel - 1].n);
+  }
+  ui_text_mid(fb, TOP_SCREEN_WIDTH / 2, TOP_SCREEN_HEIGHT - 22,
+              TOP_SCREEN_HEIGHT, AURORA_VERSION, COLOR_HM_TEXT2,
+              COLOR_HM_BG_BOT, &ui_small);
+}
+
+/* Cross-fades the description below the status bar, the new one sliding in
+ * from the side the selection moved to. */
+static void sg_top_change(int sel, int dir) {
+  anim_xfade_begin(ANIM_TOP);
+  sg_top_draw(sel);
+  anim_xfade_area(ANIM_TOP, 0, STATUS_BAR_HEIGHT, TOP_SCREEN_WIDTH,
+                  TOP_SCREEN_HEIGHT - STATUS_BAR_HEIGHT);
+  anim_xfade_start(ANIM_TOP, dir);
 }
 
 static void sg_paint(int sel) {
   volatile u8 *fb = VRAM_BOT_A;
-  int x, y, w, h;
+  int x, y, w, h, rw, rh;
   ui_wallpaper(fb, BOT_SCREEN_WIDTH, BOT_SCREEN_HEIGHT, BOT_SCREEN_HEIGHT);
   settings_row(ROW_Y0, SET_ACCOUNT);
   for (int g = 0; g < SET_GROUPS; g++) {
@@ -3710,13 +3888,13 @@ static void sg_paint(int sel) {
                            COLOR_HM_SLOT_TOP, COLOR_HM_SLOT_BOT);
   ui_text_mid(fb, x + w / 2, y + (h - ui_th(&ui_font)) / 2, BOT_SCREEN_HEIGHT,
               L(STR_CLOSE), COLOR_WHITE, COLOR_HM_SLOT, &ui_font);
-  sg_rect(sel, &x, &y, &w, &h);
-  draw_round_ring(fb, x - 3, y - 3, w + 6, h + 6, sel >= 1 && sel <= SET_GROUPS
-                  ? 13 : 11, 4, BOT_SCREEN_HEIGHT, g_accent);
-  screen_present_bottom();
+  (void)sel;
+  rw = anim_px(&sg_rw);
+  rh = anim_px(&sg_rh);
+  draw_round_ring(fb, anim_px(&sg_rx) - 3, anim_px(&sg_ry) - 3, rw + 6, rh + 6,
+                  rh > ROW_H + 8 ? 13 : 11, 4, BOT_SCREEN_HEIGHT, g_accent);
 }
 
-/* Where the D-pad goes from `sel`; `col` is the grid column last used. */
 static int sg_move(int sel, u32 k, int *col) {
   if (sel >= 1 && sel <= SET_GROUPS)
     *col = (sel - 1) & 1;
@@ -3736,13 +3914,16 @@ static void sg_group_screen(void) { settings_group(sg_opened); }
 
 static void settings_open(void) {
   int sel = 1, col = 0;
+  u32 frame_at = 0;
   wifi_saved_load();
   account_load();
-  sg_top();
+  sg_ring_to(sel, 1);
+  sg_top_draw(sel);
   sg_paint(sel);
+  anim_present(ANIM_BOTH);
   while (1) {
     u32 k = get_keys_down();
-    int next = sg_move(sel, k, &col), tx, ty, activate = 0;
+    int next = sg_move(sel, k, &col), tx, ty, activate = 0, show = 0, ms;
     if (touch_tap(&tx, &ty))
       for (int i = 0; i < SG_ITEMS; i++) {
         int x, y, w, h;
@@ -3756,14 +3937,21 @@ static void settings_open(void) {
     if (next != sel) {
       if (!activate)
         ui_sound_move();
+      sg_top_change(next, next > sel ? 1 : -1);
       sel = next;
+      sg_ring_to(sel, 0);
       sg_paint(sel);
+      show = ANIM_BOTH;
     }
     if ((k & BUTTON_B) || ((activate || (k & BUTTON_A)) && sel == SG_CLOSE)) {
+      if (show)
+        anim_present(show);
       ui_sound_back();
       return;
     }
     if (activate || (k & BUTTON_A)) {
+      if (show)
+        anim_present(show); /* the ring on the tapped tile, then the slide */
       ui_sound_select();
       if (sel == 0) {
         open_screen(account_open);
@@ -3772,9 +3960,24 @@ static void settings_open(void) {
         sg_opened = &set_groups[sel - 1];
         open_screen(sg_group_screen);
       }
-      sg_top();
+      sg_ring_to(sel, 1);
+      sg_top_draw(sel);
       sg_paint(sel);
+      anim_present(ANIM_BOTH);
+      ui_idle();
+      continue;
     }
+    ms = anim_frame(&frame_at);
+    if (ms) {
+      if (sg_ring_step(ms)) {
+        sg_paint(sel);
+        show |= ANIM_BOT;
+      }
+      if (anim_xfade_frame(ANIM_TOP))
+        show |= ANIM_TOP;
+    }
+    if (show)
+      anim_present(show);
     ui_idle();
   }
 }
@@ -4730,6 +4933,7 @@ void os_main(void) {
   g_accent_idx = g_cfg.accent;
   g_accent = aurora_accent_presets[g_cfg.accent];
   g_lang = g_cfg.language;
+  ui3d_config(g_cfg.screen3d);
   g_rtc_offset = g_cfg.clock_offset;
   {
     /* A level the in-app Aurora Menu set is kept. On a cold boot the shared

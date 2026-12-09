@@ -286,17 +286,24 @@ wallpaper shows it. Listing reads each folder's file names and its
 
 Since 2026-12-08 Settings is grouped the way the 3DS's System Settings is.
 Its first screen has the Aurora Account row, four group tiles two by two and
-Close; the top screen says System Settings and the version. A or a tap
-opens a row or a group, B (or Close) goes back, and the D-pad moves across
-the tiles. Each group is a list, as the whole of Settings was before:
+Close. The top screen describes what is chosen: its icon and name, then the
+rows a group holds (or whether the account is linked), with the version at
+the bottom. A or a tap opens a row or a group, B (or Close) goes back, and
+the D-pad moves across the tiles. The selection ring glides between them on
+springs, stretching to each one's size, and the top screen cross-fades to
+the new description, sliding in from the side the selection moved to. Each group is a list, as the whole of Settings was before:
 
 | Group | Rows |
 |-------|------|
 | Internet Settings | Wi-Fi, Wi-Fi Test |
-| Display & Sound | Theme, Accent colour, Brightness, Startup sound, Home music, aShop music, Menu sounds |
+| Display & Sound | Theme, Accent colour, Brightness, Head tracking, 3D position, Tracking direction, Startup sound, Home music, aShop music, Menu sounds |
 | Data Management | Clear Cache, Reset |
 | Other Settings | Clock, Full power, Camera, Autoboot, Touch calibration, System Update, About, 3D Model Test, GPU Test, Debug Crash |
 
+The three 3D rows (New 3DS; "---" elsewhere) are `USER.dat` byte 56: Head
+tracking on or off, 3D position (the barrier position straight ahead, 0 to
+11, Left and Right or A to change it, shown at once while the slider is up)
+and Tracking direction (see [`stereo3d.md`](stereo3d.md), "Head tracking").
 The rows behave as before (Left and Right still switch the toggles and
 change the brightness), so a page here that says "Settings > Wi-Fi" means
 the row in its group. The groups are `set_groups[]` in `os_main.c`, the
