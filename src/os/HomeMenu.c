@@ -5,6 +5,7 @@
 #include "homemenu.h"
 #include "anim.h"
 #include "banner.h"
+#include "ui3d.h"
 #include "ff.h"
 #include "fileview.h"
 #include "gpu.h"
@@ -851,6 +852,23 @@ static void bar_strip(int save_it) {
   }
 }
 
+/* A banner frame into the top backbuffer, or with the 3D slider up, its two
+ * eyes (the left one there); the status bar is drawn after, into the left. */
+static int banner_top(u32 ms) {
+  u32 right = ui3d_right_eye();
+  if (right) {
+    int lv = ui3d_level();
+    float back = (float)(UI3D_BACK_PX * lv * UI3D_BANNER_BACK) / 65536.0f;
+    float front = (float)(UI3D_FRONT_PX * lv * UI3D_BANNER_FRONT) / 65536.0f;
+    if (banner_draw_stereo(ms, 256u, (u32)VRAM_TOP_LA, right, back, front,
+                           ui3d_back_px())) {
+      ui3d_right_ready();
+      return 1;
+    }
+  }
+  return banner_draw(ms, 256u, (u32)VRAM_TOP_LA);
+}
+
 static int banner_frame(void) {
   u32 ms;
   if (bn_state == BN_WAIT) {
@@ -888,7 +906,7 @@ static int banner_frame(void) {
     return 0;
   ms = (u32)anim_ms(bn_t0);
   screen_touch(VRAM_TOP_LA);
-  if (!banner_draw(ms, 256u, (u32)VRAM_TOP_LA)) {
+  if (!banner_top(ms)) {
     banner_hide();
     bn_state = BN_FAILED;
     ui_wallpaper(VRAM_TOP_LA, TOP_SCREEN_WIDTH, TSH, TSH);
@@ -2666,7 +2684,7 @@ static void system_menu_run(void) {
       }
       if (dock_bn_ok) {
         screen_touch(VRAM_TOP_LA);
-        if (banner_draw((u32)anim_ms(dock_bn_t0), 256u, (u32)VRAM_TOP_LA)) {
+        if (banner_top((u32)anim_ms(dock_bn_t0))) {
           bn_on_screen = 1;
           volatile AuroraSystemMenuShared *s = aurora_system_menu_shared();
           if (!s->dock[dock_sel].has_thumb) {

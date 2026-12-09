@@ -8,6 +8,7 @@
 #include "timer.h"
 #include "tls.h"
 #include "ui.h"
+#include "ui3d.h"
 #include "wifi.h"
 
 extern void os_cache_sync(void);
@@ -68,6 +69,7 @@ static int direct, direct_back;
 void wifi_direct_on(void) {
   if (direct)
     return;
+  ui3d_suspend(1); /* a stereo request would wait behind the command */
   direct_back = g_fb_bot != VRAM_BOT_PHYS;
   anim_flush();
   gpu_wait_idle();
@@ -88,6 +90,7 @@ int wifi_direct_off(void) {
   if (direct_back)
     screen_use_backbuffer(1);
   direct = 0;
+  ui3d_suspend(0);
   return 1;
 }
 

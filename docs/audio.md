@@ -180,7 +180,7 @@ The aShop song peaks at full scale, so the chime over a loud passage may clip;
 that has not been heard yet. The menu sounds are quieter: select and back peak
 at -14 dBFS, move at -25 dBFS.
 
-Settings has four rows: Startup sound; Home music; aShop music, which covers
+Settings has four rows (in Display & Sound since 2026-12-08): Startup sound; Home music; aShop music, which covers
 the chime too; and Menu sounds. They are bits 0, 3, 1 and 2 of `USER.dat` byte
 52 (`USER_SOUND_*` in `include/user.h`). A set bit means off, so files from
 before read as all on. A, a tap, Left or Right switches a row, and the change

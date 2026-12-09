@@ -178,7 +178,7 @@ static void parse_theme_ini(const char *path, HomeTheme *t) {
       copy_str(t->author, val, sizeof(t->author));
     } else if (str_eq(key, "accent") && parse_hex_color(val, &c)) {
       t->accent = c;
-      t->caps |= THEME_CAP_ACCENT | THEME_CAP_COLORS;
+      t->caps |= THEME_CAP_ACCENT;  /* read, but Settings wins */
     } else if (str_eq(key, "bg_top") && parse_hex_color(val, &c)) {
       t->bg_top = c;
       t->caps |= THEME_CAP_COLORS;
@@ -294,7 +294,9 @@ static int theme_apply_mounted(const char *name, Color fallback_accent) {
 
   next.active = 1;
   g_theme = next;
-  g_accent = (next.caps & THEME_CAP_ACCENT) ? next.accent : fallback_accent;
+  /* Settings > Accent colour always has the say: a theme's `accent` key is
+   * read (and still shown as COL) but no longer replaces it. */
+  g_accent = fallback_accent;
 
   ui_theme_load_ex(top_img[0] ? top_img : 0, bot_img[0] ? bot_img : 0,
                    next.bg_top, next.bg_bot);

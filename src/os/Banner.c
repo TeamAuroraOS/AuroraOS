@@ -4,6 +4,7 @@
 #include "ff.h"
 #include "gpu.h"
 #include "p3d.h"
+#include "stereo2d.h"
 #include "soft3d.h"
 #include "ui.h"
 #include "model_shbin.h"
@@ -24,6 +25,9 @@ extern void os_dcache_flush(void);
 #define WALL_W    512u
 #define WALL_H    256u
 #define HALO_SIZE 32u
+/* How far past the screen's sides the backdrop is drawn, so an eye's picture
+ * moved by up to this many pixels has no gap at the edge. */
+#define WALL_PAD  8
 
 #define F_OFFSET    0x0001u
 #define F_ROTATION  0x0002u
@@ -94,6 +98,7 @@ typedef struct {
   Mx world[MAX_NODE];
   s32 eye[3], right[3], up[3], back[3], light[3];
   P3dMtx viewproj, ortho, view;
+  float tan_half; /* the camera's, for the eyes' projections */
   u8 opaque, sky_tex, sky_strength;
   Color sky_top, sky_bot;
   s32 sky_u, sky_v;
@@ -420,8 +425,10 @@ static int wallpaper_texture(BnTex *t) {
   if (bg != wall_cached_src || sig != wall_cached_sig) {
     u32 *out = (u32 *)dst;
     const u32 tw = WALL_W >> 3;
+    /* One tile column past the screen, the last column repeated, for the
+     * backdrop an eye sees moved sideways (WALL_PAD). */
     for (u32 ty = 0; ty < (TOP_SCREEN_HEIGHT >> 3); ty++) {
-      for (u32 tx = 0; tx < (TOP_SCREEN_WIDTH >> 3); tx++) {
+      for (u32 tx = 0; tx < (TOP_SCREEN_WIDTH >> 3) + 1u; tx++) {
         u32 *blk = out + (ty * tw + tx) * 64u;
         const u8 *mo = morton64;
         for (u32 ly = 0; ly < 8u; ly++) {
@@ -429,6 +436,8 @@ static int wallpaper_texture(BnTex *t) {
           u32 row_off = (TOP_SCREEN_HEIGHT - 1u - y) * 3u;
           for (u32 lx = 0; lx < 8u; lx++) {
             u32 x = (tx << 3) + lx;
+            if (x >= TOP_SCREEN_WIDTH)
+              x = TOP_SCREEN_WIDTH - 1u;
             const u8 *s = bg + x * TOP_SCREEN_HEIGHT * 3u + row_off;
             blk[*mo++] = 255u | ((u32)s[0] << 8) |
                          ((u32)s[1] << 16) | ((u32)s[2] << 24);
@@ -1010,6 +1019,7 @@ static int parse_view(const u8 *d, u32 len) {
     fov[0] = 150 * ONE;
   a = deg_angle((s64)fov[0] / 2);
   tan_half = (float)s3d_sin(a) / (float)s3d_cos(a);
+  bn.tan_half = tan_half;
   p3d_persp_stereo_tilt(&proj, tan_half, (float)TOP_SCREEN_WIDTH / TOP_SCREEN_HEIGHT, NEAR, FAR, 0.0f, 1.0f);
   p3d_mtx_mul(&bn.viewproj, &proj, &bn.view);
   p3d_ortho_tilt(&bn.ortho, 0.0f, TOP_SCREEN_WIDTH, TOP_SCREEN_HEIGHT, 0.0f, 1.0f, -1.0f);
@@ -1655,34 +1665,41 @@ static void colour_of(Color c, float out[4]) {
   out[3] = 1.0f;
 }
 
-static void background(Draw *dr, u32 ms) {
+/* `sx` moves it sideways, in pixels: behind the screen for the 3D slider. */
+static void background(Draw *dr, u32 ms, float sx) {
   float white[4] = {1.0f, 1.0f, 1.0f, 1.0f}, top[4], bot[4];
+  float x0 = sx - WALL_PAD, x1 = sx + TOP_SCREEN_WIDTH + WALL_PAD;
   p3d_uniform(&dr->l, MODEL_SHADER_UNIF_MVP, &bn.ortho);
   p3d_fragment(&dr->l, 0, 0, -1);
   p3d_stage1_tint(&dr->l, rgba(255, 255, 255, 255));
   if (!bn.opaque && bn.wall_tex >= 0) {
     bind(dr, bn.wall_tex, P3D_ALPHA_ONE, TEX_WRAP_CLAMP);
-    screen_quad(dr, 0, 0, TOP_SCREEN_WIDTH, TOP_SCREEN_HEIGHT, 0.0f, 1.0f,
-                (float)TOP_SCREEN_WIDTH / WALL_W, 1.0f - (float)TOP_SCREEN_HEIGHT / WALL_H,
-                white, white);
+    screen_quad(dr, x0, 0, x1, TOP_SCREEN_HEIGHT, -(float)WALL_PAD / WALL_W, 1.0f,
+                (float)(TOP_SCREEN_WIDTH + WALL_PAD) / WALL_W,
+                1.0f - (float)TOP_SCREEN_HEIGHT / WALL_H, white, white);
   } else {
     Color t = bn.opaque ? bn.sky_top : (Color){0x2C, 0x2F, 0x3A};
     Color b = bn.opaque ? bn.sky_bot : (Color){0x0C, 0x0D, 0x12};
     colour_of(t, top);
     colour_of(b, bot);
     bind(dr, -1, P3D_ALPHA_ONE, 0);
-    screen_quad(dr, 0, 0, TOP_SCREEN_WIDTH, TOP_SCREEN_HEIGHT, 0, 0, 0, 0, top, bot);
+    screen_quad(dr, x0, 0, x1, TOP_SCREEN_HEIGHT, 0, 0, 0, 0, top, bot);
   }
   if (bn.sky_tex < bn.ntex && bn.tex[bn.sky_tex].addr) {
     float u = q16f((s32)(((s64)bn.sky_u * ms / 1000) % ONE));
     float v = q16f((s32)(((s64)bn.sky_v * ms / 1000) % ONE));
     float c = lut255[bn.sky_strength], col[4] = {c, c, c, 1.0f};
+    float pad = (float)WALL_PAD / TOP_SCREEN_WIDTH; /* one screen is one repeat */
     p3d_blend(&dr->l, 1);
     bind(dr, bn.sky_tex, P3D_ALPHA_ONE, TEX_WRAP_REPEAT);
-    screen_quad(dr, 0, 0, TOP_SCREEN_WIDTH, TOP_SCREEN_HEIGHT, -u, 1.0f + v, 1.0f - u, v, col, col);
+    screen_quad(dr, x0, 0, x1, TOP_SCREEN_HEIGHT, -u - pad, 1.0f + v, 1.0f - u + pad, v,
+                col, col);
     p3d_blend(&dr->l, 0);
   }
 }
+
+/* The projection the frame being built uses: bn.viewproj, or an eye's. */
+static const P3dMtx *cur_vp = &bn.viewproj;
 
 static void node_mvp(int i, P3dMtx *out) {
   const Mx *w = &bn.world[i];
@@ -1692,7 +1709,7 @@ static void node_mvp(int i, P3dMtx *out) {
       m.m[r][c] = q16f(w->m[r][c]);
   m.m[3][0] = m.m[3][1] = m.m[3][2] = 0.0f;
   m.m[3][3] = 1.0f;
-  p3d_mtx_mul(out, &bn.viewproj, &m);
+  p3d_mtx_mul(out, cur_vp, &m);
 }
 
 static u32 node_colour(const BnNode *n, const BnMesh *m, u32 ms, u32 fade) {
@@ -1833,21 +1850,20 @@ static s32 view_depth(int i) {
   return (s32)(d >> 14);
 }
 
-int banner_draw(u32 ms, u32 fade, u32 dst) {
+/* One frame of the nodes as eval_nodes() left them, through cur_vp, with the
+ * backdrop moved `sx` pixels. */
+static int draw_frame(u32 ms, u32 fade, u32 dst, float sx) {
   static const u8 inputs[3] = {P3D_FMT_FLOAT4, P3D_FMT_FLOAT2, P3D_FMT_FLOAT4};
   static u16 order[MAX_NODE];
   static Sprite spr[MAX_NODE * 2];
   Draw dr;
   u32 n = 0, ns = 0, bytes;
-  if (!bn.ok)
-    return 0;
   dr.v = (BnVert *)(uintptr_t)bn.dynv;
   dr.ix = (u16 *)(uintptr_t)bn.dyni;
   dr.nv = dr.ni = 0;
   dr.tex = -2;
   dr.alpha = -1;
   dr.fade = fade > 256u ? 256u : fade;
-  eval_nodes(ms);
 
   p3d_begin(&dr.l, (u32 *)(uintptr_t)bn.list, LIST_WORDS);
   p3d_target(&dr.l);
@@ -1856,7 +1872,7 @@ int banner_draw(u32 ms, u32 fade, u32 dst) {
   p3d_vertex_colour(&dr.l);
   p3d_depth(&dr.l, 1);
   p3d_buffers(&dr.l, bn.base);
-  background(&dr, ms);
+  background(&dr, ms, sx);
 
   for (int pass = 0; pass < 3; pass++) {
     n = 0;
@@ -1903,7 +1919,7 @@ int banner_draw(u32 ms, u32 fade, u32 dst) {
       spr[ns++] = (Sprite){(u8)bn.halo_tex, (u16)i, 1};
   }
   if (ns) {
-    p3d_uniform(&dr.l, MODEL_SHADER_UNIF_MVP, &bn.viewproj);
+    p3d_uniform(&dr.l, MODEL_SHADER_UNIF_MVP, cur_vp);
     p3d_fragment(&dr.l, 1, 0, -1);
     p3d_stage1_tint(&dr.l, rgba(255, 255, 255, dr.fade >= 256u ? 255u : dr.fade));
     for (u32 t = 0; t <= bn.ntex; t++) {
@@ -1939,4 +1955,91 @@ int banner_draw(u32 ms, u32 fade, u32 dst) {
   bytes = p3d_end(&dr.l);
   os_dcache_flush();
   return bytes && gpu_p3d(bn.list, bytes, dst, 0x000000FFu);
+}
+
+int banner_draw(u32 ms, u32 fade, u32 dst) {
+  if (!bn.ok)
+    return 0;
+  eval_nodes(ms);
+  cur_vp = &bn.viewproj;
+  return draw_frame(ms, fade, dst, 0.0f);
+}
+
+/* How near and far from the camera the model reaches this frame: each node's
+ * mesh as a sphere about the node (its radius times the node's largest
+ * scale, or its glow's halo if that is bigger), seen along the view. */
+static int depth_range(float *zn, float *zf) {
+  float n = FAR, f = 0.0f;
+  int any = 0;
+  for (u32 i = 0; i < bn.nnode; i++) {
+    const BnNode *nd = &bn.node[i];
+    const Mx *w = &bn.world[i];
+    u32 l, l1, l2;
+    s32 r;
+    float d, rr;
+    if (nd->mesh < 0)
+      continue;
+    l = col_len(w, 0);
+    l1 = col_len(w, 1);
+    l2 = col_len(w, 2);
+    if (l1 > l)
+      l = l1;
+    if (l2 > l)
+      l = l2;
+    r = qmul(bn.mesh[nd->mesh].radius, (s32)l);
+    if (bn.bloom && nd->glow && bn.halo_tex >= 0) {
+      s32 hs = qmul(r, bn.halo_k);
+      if (hs > r)
+        r = hs;
+    }
+    d = -q16f(view_depth((int)i));
+    rr = q16f(r);
+    if (d + rr <= NEAR)
+      continue; /* behind the camera */
+    if (d - rr < n)
+      n = d - rr;
+    if (d + rr > f)
+      f = d + rr;
+    any = 1;
+  }
+  if (!any)
+    return 0;
+  if (n < NEAR * 4.0f)
+    n = NEAR * 4.0f;
+  if (f > FAR)
+    f = FAR;
+  if (f < n)
+    f = n;
+  *zn = n;
+  *zf = f;
+  return 1;
+}
+
+int banner_draw_stereo(u32 ms, u32 fade, u32 left, u32 right, float back_px,
+                       float front_px, int bg_px) {
+  const float aspect = (float)TOP_SCREEN_WIDTH / TOP_SCREEN_HEIGHT;
+  float zn, zf, eye = 0.0f, screen = 1.0f;
+  P3dMtx proj, vp;
+  if (!bn.ok)
+    return 0;
+  if (bg_px > WALL_PAD)
+    bg_px = WALL_PAD;
+  eval_nodes(ms);
+  if (depth_range(&zn, &zf))
+    s2d_converge(zn, zf, back_px, front_px, bn.tan_half, aspect, &eye, &screen);
+  /* The left eye: the camera moved left, the backdrop to the left. */
+  p3d_persp_stereo_tilt(&proj, bn.tan_half, aspect, NEAR, FAR, -eye, screen);
+  p3d_mtx_mul(&vp, &proj, &bn.view);
+  cur_vp = &vp;
+  if (!draw_frame(ms, fade, left, (float)-bg_px)) {
+    cur_vp = &bn.viewproj;
+    return 0;
+  }
+  p3d_persp_stereo_tilt(&proj, bn.tan_half, aspect, NEAR, FAR, eye, screen);
+  p3d_mtx_mul(&vp, &proj, &bn.view);
+  {
+    int ok = draw_frame(ms, fade, right, (float)bg_px);
+    cur_vp = &bn.viewproj;
+    return ok;
+  }
 }

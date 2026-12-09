@@ -320,6 +320,17 @@ The Home Menu loads one banner at a time, 160 ms after the selection stops
 moving, into an arena at `0x24000000` that every way out of the Home Menu
 gives back (`banner_leave_home()`).
 
+**In 3D (2026-12-08).** With the 3D slider up, a banner is drawn twice, once
+per eye (`banner_draw_stereo()`), and the console decides its depth itself:
+every frame it measures how near and how far the scene reaches (each mesh as
+a sphere about its node, scaled with it), then sets the eyes so the nearest
+point stands a little in front of the screen and the farthest a little
+behind it, inside the room between the status bar (in front) and the
+wallpaper (behind). The backdrop, the wallpaper or the banner's own sky, goes
+behind with the wallpaper; a banner's 2D picture stays at the screen. Nothing
+in the banner file changes. See [`stereo3d.md`](stereo3d.md), "3D on the
+OS's own screens".
+
 **Banner cache (Beta 8).** Parsing a banner (decoding and tiling its
 textures, the jingle) takes time, so `banner_load()` saves the parsed result
 in `SD:/Aurora/cache/b_<hash>.bin`, named by a hash of the app's path: a

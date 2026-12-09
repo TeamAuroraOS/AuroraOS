@@ -3,6 +3,7 @@
 #include "ff.h"
 #include "glb.h"
 #include "gpu.h"
+#include "ui3d.h"
 #include "p3d.h"
 #include "soft3d.h"
 #include "stereo.h"
@@ -616,7 +617,7 @@ static void load(Stats *st) {
   f_mount(NULL, "", 0);
 }
 
-void model_screen(void) {
+static void model_run(void) {
   const s64 rate = (s64)DEG(ORBIT_DEG_S) << FINE; /* per second, at 256 */
   View v = {(u32)DEG(35) << FINE, DEG(20) << FINE, START_DIST, {0, 0, 0}};
   u32 t_last, t_win, frames = 0, draw_sum = 0;
@@ -743,4 +744,11 @@ void model_screen(void) {
     gpu_wait_idle();
     stereo_enable(0, STEREO_POS_FIXED);
   }
+}
+
+/* Flat while it runs: it drives the 3D screen itself. */
+void model_screen(void) {
+  ui3d_suspend(1);
+  model_run();
+  ui3d_suspend(0);
 }

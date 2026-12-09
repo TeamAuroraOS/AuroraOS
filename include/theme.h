@@ -59,8 +59,9 @@ void theme_defaults(HomeTheme *t);
 void theme_boot_load(Color fallback_accent);
 
 /* Apply `id` ("" for built-in Aurora) and persist to Aurora/theme.txt.
- * Updates wallpaper cache, g_theme palette, g_accent (if theme specifies one,
- * else restores fallback_accent), and reloads Home Menu BGM/SFX. */
+ * Updates wallpaper cache, g_theme palette, g_accent (always fallback_accent,
+ * the Settings choice; a theme's `accent` key is ignored), and reloads Home
+ * Menu BGM/SFX. */
 int theme_select(const char *id, Color fallback_accent);
 
 /* Scan SD:/Aurora/themes/ for valid themes; entry 0 is always built-in Aurora.

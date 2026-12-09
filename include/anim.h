@@ -116,4 +116,8 @@ static inline int anim_list_moving(const AnimList *l) {
 /* Status lines for the GPU Test screen. */
 void anim_status(char *out, int size);
 
+/* 1 while a transition presents its frames or the top screen cross-fades:
+ * frames the 3D slider leaves flat (Ui3d.c). */
+int anim_busy(void);
+
 #endif

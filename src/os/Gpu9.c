@@ -143,7 +143,11 @@ int gpu_texcopy_async(u32 src, u32 dst, u32 len) {
   return post_copy(GPU_OP_TEXCOPY, src, dst, len);
 }
 
+int (*gpu_present_hook)(u32 top, u32 bot) = 0;
+
 int gpu_present_async(u32 src, u32 dst, u32 len) {
+  if (gpu_present_hook && dst == GPU_FB_TOP_A && gpu_present_hook(src, 0))
+    return 1;
   return post_copy(GPU_OP_PRESENT, src, dst, len);
 }
 
@@ -161,6 +165,8 @@ u32 gpu_front(int screen) {
 int gpu_present2_async(u32 top_src, u32 bot_src) {
   if (!gpu_alive())
     return 0;
+  if (gpu_present_hook && gpu_present_hook(top_src, bot_src))
+    return 1;
   gpu_collect();
   gs->op = GPU_OP_PRESENT2;
   gs->xf_src = top_src;

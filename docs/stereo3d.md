@@ -10,6 +10,7 @@
 | Vertex shader | `src/os/model.v.pica`, built by `tools/shbin2c.py` |
 | The 3D Model screen | `src/os/Model3D.c`; see [`glb.md`](glb.md) |
 | 3D in C apps (SDK 1.8) | `sdk/runtime/app_g3d.c` over `P3d9.c` and `Stereo9.c`; see [`sdk/README.md`](../sdk/README.md#3d) |
+| 3D on the Home Menu and system screens | `src/os/Ui3d.c`, `include/ui3d.h`; the layers in `src/os/Stereo2d.c`, `include/stereo2d.h`; 3D banners in `src/os/Banner.c` |
 
 **Status: working on a New 3DS** (P3D, the 3D screen and the barrier,
 confirmed 2026-10-02 with the cube). Textured models drawn from vertex
@@ -142,6 +143,82 @@ left eye is the negative offset. `p3d_persp_stereo_tilt()` puts this into
 citro3d's `Mtx_PerspStereoTilt` layout. The software renderer's `eye` and
 `conv` fields (`soft3d.h`) do the same in fixed point.
 
+## 3D on the OS's own screens
+
+Since 2026-12-08 the 3D slider works on the Home Menu, in Settings, Files,
+aShop, the Terminal and the other screens the OS draws, not only in the 3D
+Model viewer and apps. The screens are still drawn flat, as before; what
+changes is how a finished picture reaches the top screen. Every present to
+it passes `gpu_present_hook` (`Gpu9.c`), which `Ui3d.c` sets, and with the
+slider up the picture is split into three layers:
+
+| Layer | What | Depth at the slider's top (pixels per eye) |
+|-------|------|------------------------------------------|
+| Front | the status bar, the Home Menu's or aShop's taller one | 3 in front of the screen (`UI3D_FRONT_PX`) |
+| Middle | everything a screen drew: cards, lists, text, an app's banner | at the screen |
+| Back | the wallpaper | 7 behind the screen (`UI3D_BACK_PX`) |
+
+The depths scale with the slider. How a flat picture `M` becomes two
+(`Stereo2d.c`, which has no hardware in it):
+
+1. The wallpaper picture the OS keeps (`ui_wallpaper_top()`) is copied into
+   each eye's frame moved sideways, to the left for the left eye and to the
+   right for the right, which puts it behind the screen. The GPU copies the
+   columns (the framebuffer is column-major, so a sideways move is a plain
+   copy at an offset); the CPU repeats the edge column into the gap.
+2. Every pixel of `M` below the bar that is not the wallpaper at the same
+   place is copied into both eyes at that place (`s2d_overlay()`). Groups of
+   four pixels that match are skipped with six word loads; a group that does
+   not is settled pixel by pixel, so no wallpaper pixel beside a card comes
+   along at the card's depth.
+3. If the bar's rows of `M` are still what the status bar drew last (a check
+   value per column, kept by `ui3d_bar_drawn()`), they are copied into both
+   eyes moved the other way, which brings the bar out of the screen. A
+   screen that drew over the bar keeps it at the screen instead.
+
+Both eyes then go out in one `GPU_OP_PRESENT_ST`, with the bottom screen if
+the present carried it. A screen whose background is not the wallpaper (a
+photo, the camera) simply comes out as all middle layer. Frames of an
+animation (a slide between screens, a cross-fade) go out flat, since they are
+mostly moving content, and the still picture is put together once it ends.
+
+A **3D banner** is drawn twice instead, one picture per eye, by the GPU
+(`banner_draw_stereo()`): its backdrop moved like the wallpaper, and its
+model through `p3d_persp_stereo_tilt()` with eyes the console chooses every
+frame. It measures how near (`Zn`) and far (`Zf`) the scene reaches, each
+mesh as a sphere about its node, then `s2d_converge()` finds the eye offset
+and the depth that lands on the screen so the nearest point stands at most
+2 pixels in front (2/3 of the bar's room, `UI3D_BANNER_FRONT`) and the
+farthest at most 5.25 behind (3/4 of the wallpaper's, `UI3D_BANNER_BACK`):
+with `k = 200 * eye / (tan_half * aspect)` a point `D` away moves
+`k * (1/screen - 1/D)` pixels per eye, so
+`k = (back + front) / (1/Zn - 1/Zf)` and
+`1/screen = 1/Zf + (1/Zn - 1/Zf) * back / (back + front)`. The eye offset
+is held to a tenth of `Zn`, so the two eyes never see round the model; a
+scene that hits that limit has less depth, split the same way. A flat scene
+gets none. The status bar is drawn into the left eye only, and the present
+moves it into both.
+
+The slider is read every 50 ms from `ui_idle()` (`g_ui_idle_hook`). Moving it
+up from 0 turns 3D on (`stereo_enable()`, with the fixed barrier pattern);
+two readings of 0 in a row turn it off again; a change of depth shows the top
+screen again at once. The screen stays flat while something else owns it:
+the 3D Model viewer (which runs its own 3D), the camera, Render Test and GPU
+Test (`ui3d_suspend()`), and while a Wi-Fi command keeps the core busy,
+since a stereo request would wait behind it. Before an app starts the OS
+leaves 3D (`ui3d_off()`); apps run their own.
+
+The two frames are the 3D Model viewer's (`0x26D60000` and `0x26DB0000`,
+288,000 bytes each), free whenever it is not running. GPU Test shows how
+many pictures were split, how many came as two eyes, and how long the last
+took, in microseconds.
+
+Limits: the Aurora Menu plugins' HUDs on the top screen are drawn into the
+left eye only (the core draws them; drawing them twice would run each
+plugin's tick twice per frame). An anti-aliased edge of text over the
+wallpaper keeps a trace of the wallpaper at the screen's depth. On an Old 3DS
+3D shows no depth yet, here as everywhere (see the status above).
+
 ## How P3D runs on Aurora
 
 The GPU's registers are ARM11-only, so the work splits:
@@ -225,6 +302,16 @@ expander's byte split. With models, on the same console: vertex buffers,
 (2026-10-23, reported in PR 26): 3D switches on and the screen dims, but there
 is no depth. Not checked: the 3DS XL, the Old 3DS's 3D LED.
 
+3D on the OS's screens (2026-12-08) has been checked on the PC only:
+`tests/ui3d` (163 checks) runs `Stereo2d.c` against plain references (the
+sideways moves, the GPU's bulk copy plus the CPU's edges, the overlay with
+the bar's rows left out, the bar moved in place both ways, the bar's check
+values), and the banner depths against the real `p3d_persp_stereo_tilt()`:
+both eyes' pictures of the nearest and farthest points are as far apart as
+`s2d_converge()` intends, the depth it puts on the screen has no disparity,
+and behind it the right eye's picture is to the right. It writes an anaglyph
+of a made-up screen. The OS builds; nothing of it has run on a console yet.
+
 ## On the console
 
 1. Open **Settings > 3D Model Test**. The bottom screen should name the model. If it says
@@ -239,8 +326,26 @@ is no depth. Not checked: the 3DS XL, the Old 3DS's 3D LED.
    step through the barrier positions. Note which one works, or whether none
    does: that points at the expander's byte split.
 
+For the Home Menu and the other screens:
+
+5. On the Home Menu with no banner, raise the slider: the wallpaper should
+   sink behind the screen, the app's card stay on it and the status bar
+   stand out in front. Lower it to the bottom: flat again after a moment.
+6. Rest on an app with a 3D banner: its scene should have depth of its own
+   between the bar and the wallpaper, the nearest part a little out of the
+   screen. Move the slider while it plays.
+7. Open Settings, Files and aShop with the slider up: slides between screens
+   go flat while they move, then the layers come back.
+8. Open 3D Model Test with the slider up and leave it again; start an app:
+   it should start in 2D (or in its own 3D).
+9. GPU Test's last line says how long the last picture took to put together
+   (`last ... us`); please report it, with a screen of the Home Menu.
+
 | Symptom | Likely cause |
 |---------|--------------|
+| Home Menu: the wallpaper does not go behind, everything at the screen | the screen's background is not the wallpaper picture byte for byte (a theme picture still loading, say); or `ui_wallpaper_top()` differs from what was drawn |
+| The status bar stays at the screen | something drew over its rows after `status_bar_draw()`, or a stale copy was pasted |
+| Banners or menus slower with the slider up | putting a picture together costs the ARM9 a few milliseconds (GPU Test shows it); banners draw twice |
 | Top screen black after raising the slider | 3D timing not accepted; the 2D values are restored when the slider goes down or B is pressed |
 | A double image that does not resolve at any viewing angle | barrier off: on a New 3DS the expander; on an Old 3DS the barrier registers |
 | Old 3DS: the top screen dims a little but stays flat (seen 2026-10-23) | not found yet; the barrier seems to be on while the eyes do not differ, so the first things to check are the right-eye framebuffer addresses (`+0x94`/`+0x98`) and the PDC's 3D format bits on that model |

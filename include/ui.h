@@ -18,6 +18,8 @@ void ui_init(void);
 /* Ends one pass of an input loop: collects any GPU blit still in flight, then
  * paces the loop. Every screen loop should call this instead of delay(). */
 void ui_idle(void);
+/* Run by ui_idle() after the collect: the 3D slider's poll (Ui3d.c). */
+extern void (*g_ui_idle_hook)(void);
 int ui_have(const Font *f);
 
 int ui_tw(const Font *f, const char *s);

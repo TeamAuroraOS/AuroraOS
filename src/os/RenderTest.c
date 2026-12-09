@@ -7,6 +7,7 @@
 #include "timer.h"
 #include "touch.h"
 #include "ui.h"
+#include "ui3d.h"
 
 #define TEST_SECONDS 60u
 #define TOP_BAR      24
@@ -163,7 +164,7 @@ static void message(const char *title, const char *detail) {
   screen_present_bottom();
 }
 
-void render_test_screen(void) {
+static void render_test_run(void) {
   static u32 samples[TEST_SECONDS]; /* frames per second, in tenths */
   static const Card start[CARD_COUNT] = {
       {12, 40, 3, 2, ASSET_ICON_SETTINGS_32, "Home"},
@@ -290,4 +291,11 @@ void render_test_screen(void) {
   screen_present_bottom();
 
   wait_close();
+}
+
+/* Flat while it runs: the test times the plain presents. */
+void render_test_screen(void) {
+  ui3d_suspend(1);
+  render_test_run();
+  ui3d_suspend(0);
 }

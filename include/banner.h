@@ -23,6 +23,14 @@ const char *banner_error(void);
 
 int banner_draw(u32 ms, u32 fade, u32 dst);
 
+/* The same frame once per eye, for the 3D slider: the backdrop `bg_px` pixels
+ * behind the screen, and the model's eyes set from where its meshes reach this
+ * frame so its nearest point stands at most `front_px` in front of the screen
+ * and its farthest at most `back_px` behind it (pixels per eye; see
+ * s2d_converge). A banner's 2D picture stays at the screen. */
+int banner_draw_stereo(u32 ms, u32 fade, u32 left, u32 right, float back_px,
+                       float front_px, int bg_px);
+
 int banner_jingle(u32 *addr, u32 *samples, u32 *rate);
 
 int banner_node_matrix(int i, u32 ms, s32 out[12]);

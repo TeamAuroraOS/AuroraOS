@@ -2,6 +2,7 @@
 #include "statusbar.h"
 #include "theme.h"
 #include "ui.h"
+#include "ui3d.h"
 #include "power.h"
 #include "model.h"
 #include "wifi.h"
@@ -134,6 +135,7 @@ void status_bar_draw(void) {
     ui_text(fb, x, ty, SH, aurora_model_tag(), bar_fg, bar_bg,
             &ui_bold);
   }
+  ui3d_bar_drawn(BAR); /* the 3D slider stands it in front */
 }
 
 #define APP_BAR  STATUS_APP_HEIGHT
@@ -200,4 +202,5 @@ void status_bar_draw_app(const char *title, Color bg, u32 icon) {
 
   if (title && title[0])
     ui_text_fit(fb, left, sy, SH, title, x - 12 - left, soft, bg, &ui_font);
+  ui3d_bar_drawn(APP_BAR);
 }

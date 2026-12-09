@@ -16,6 +16,7 @@
 #include "theme.h"
 #include "touch.h"
 #include "ui.h"
+#include "ui3d.h"
 #include "uisound.h"
 
 #define TW  TOP_SCREEN_WIDTH
@@ -482,7 +483,7 @@ static void draw_bottom_gallery(void) {
   screen_present_bottom();
 }
 
-void camera_app_run(void) {
+static void camera_run(void) {
   char toast[40];
   int toast_ticks = 0;
   toast[0] = '\0';
@@ -669,4 +670,11 @@ void camera_app_run(void) {
 
   cam_cmd(CAM_OP_STOP, 0);
   anim_transition(ANIM_POP, ANIM_BOTH);
+}
+
+/* Flat while it runs: the viewfinder presents every frame, and a picture is all content anyway. */
+void camera_app_run(void) {
+  ui3d_suspend(1);
+  camera_run();
+  ui3d_suspend(0);
 }

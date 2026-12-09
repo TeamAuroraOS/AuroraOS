@@ -216,6 +216,11 @@ int gpu_present_async(uint32_t src, uint32_t dst, uint32_t len);
 /* Both panels in one operation, so waiting for two blanks costs one frame. */
 int gpu_present2_async(uint32_t top_src, uint32_t bot_src);
 
+/* When set, sees every present to the top panel first (bot 0 when the bottom
+ * is not in it) and returns 1 if it presented the frame itself, as the 3D
+ * slider's layers do (Ui3d.c). The OS's alone; 0 in apps. */
+extern int (*gpu_present_hook)(uint32_t top, uint32_t bot);
+
 /* Waits `blanks` vertical blanks of screen 0 or 1 by a GPU_VSYNC_* method;
  * 0 if one never came. The caller times it to see whether the method is real
  * (anim_vsync_setup). */

@@ -293,12 +293,15 @@ static void run_popup(void) {
   screen_present_bottom();
 }
 
+static int running; /* run() is presenting frames */
+
 static void run(void) {
   int kind = tr_kind, ready = tr_ready;
   u32 t0 = timer_ticks();
   tr_kind = 0; /* presents from here on go straight to the panels */
   if (!ready)
     return;
+  running = 1;
   for (int i = 0; i < 2; i++)
     if (ready & (1 << i))
       copy(panels[i].neu, (u32)back_of(i), panels[i].size);
@@ -312,6 +315,7 @@ static void run(void) {
     run_popup();
   else
     run_slide(kind, ready);
+  running = 0;
   last.ms = ms_since(t0);
 }
 
@@ -693,4 +697,12 @@ void anim_status(char *out, int size) {
     }
   }
   *p = 0;
+}
+
+/* A transition presenting its frames, or the top screen part way through a
+ * cross-fade (by the clock, in case nobody steps it to the end). */
+int anim_busy(void) {
+  if (running)
+    return 1;
+  return on && xf[0].state == 2 && ms_since(xf[0].t0) < XFADE_MS + 60;
 }

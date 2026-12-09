@@ -193,6 +193,10 @@ ARM11 mailbox:
 The in-place cross-fades use the same frames; a transition cancels any
 cross-fade still running.
 
+With the 3D slider up, animation frames go out flat and the still picture is
+split into its layers once the animation ends (`anim_busy()`; see
+[`stereo3d.md`](stereo3d.md), "3D on the OS's own screens").
+
 ### Limits
 
 * Each panel is triple buffered and switches frames at its vertical blank,

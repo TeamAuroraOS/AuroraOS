@@ -245,7 +245,7 @@ Moonii, with a zip of the same files beside them).
 | Key | Used for |
 |-----|----------|
 | `name`, `author` | shown in Settings > Theme (`name` instead of the folder name) |
-| `accent` | the accent colour while the theme is on; without it, the accent from Settings > Accent colour |
+| `accent` | ignored since 2026-12-08: the accent always comes from Settings > Accent colour, which a theme no longer overrides (older themes with the key still load) |
 | `bg_top`, `bg_bottom` | the gradient behind a screen with no picture |
 | `panel_top`, `panel_bottom` | the top screen's info card, the Aurora Menu's panels, the Camera app |
 | `slot_top`, `slot_bottom` | app tiles, and the Aurora Menu's rows |
@@ -281,6 +281,26 @@ A theme takes the place of the cached wallpaper (`ui_theme_load_ex()` fills
 the cache `ui_bg_build()` normally composes), so every screen that draws the
 wallpaper shows it. Listing reads each folder's file names and its
 `theme.ini`, not the pictures. See also [`assets.md`](assets.md), "Themes".
+
+## Settings
+
+Since 2026-12-08 Settings is grouped the way the 3DS's System Settings is.
+Its first screen has the Aurora Account row, four group tiles two by two and
+Close; the top screen says System Settings and the version. A or a tap
+opens a row or a group, B (or Close) goes back, and the D-pad moves across
+the tiles. Each group is a list, as the whole of Settings was before:
+
+| Group | Rows |
+|-------|------|
+| Internet Settings | Wi-Fi, Wi-Fi Test |
+| Display & Sound | Theme, Accent colour, Brightness, Startup sound, Home music, aShop music, Menu sounds |
+| Data Management | Clear Cache, Reset |
+| Other Settings | Clock, Full power, Camera, Autoboot, Touch calibration, System Update, About, 3D Model Test, GPU Test, Debug Crash |
+
+The rows behave as before (Left and Right still switch the toggles and
+change the brightness), so a page here that says "Settings > Wi-Fi" means
+the row in its group. The groups are `set_groups[]` in `os_main.c`, the
+group menu `settings_open()` and a group's list `settings_group()`.
 
 ## Moving things
 

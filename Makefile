@@ -195,6 +195,7 @@ OS_OBJS := $(BUILD_DIR)/os_start.o $(BUILD_DIR)/os_main.o \
            $(BUILD_DIR)/os_rendertest.o \
            $(BUILD_DIR)/os_soft3d.o $(BUILD_DIR)/os_model3d.o \
            $(BUILD_DIR)/os_p3d9.o $(BUILD_DIR)/os_stereo9.o \
+           $(BUILD_DIR)/os_stereo2d.o $(BUILD_DIR)/os_ui3d.o \
            $(BUILD_DIR)/os_json.o $(BUILD_DIR)/os_glb.o \
            $(BUILD_DIR)/os_homemenu.o $(BUILD_DIR)/os_homelayout.o \
            $(BUILD_DIR)/os_theme.o $(BUILD_DIR)/os_amenu.o \
@@ -430,6 +431,14 @@ $(BUILD_DIR)/os_p3d9.o: $(OS_DIR)/P3d9.c $(wildcard $(INC_DIR)/*.h) | dirs
 	$(CC) $(ARM9_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/os_stereo9.o: $(OS_DIR)/Stereo9.c $(wildcard $(INC_DIR)/*.h) | dirs
+	@echo [CC9 ] Compiling $< '(for OS)'
+	$(CC) $(ARM9_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/os_stereo2d.o: $(OS_DIR)/Stereo2d.c $(wildcard $(INC_DIR)/*.h) | dirs
+	@echo [CC9 ] Compiling $< '(for OS)'
+	$(CC) $(ARM9_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/os_ui3d.o: $(OS_DIR)/Ui3d.c $(wildcard $(INC_DIR)/*.h) | dirs
 	@echo [CC9 ] Compiling $< '(for OS)'
 	$(CC) $(ARM9_CFLAGS) -c $< -o $@
 

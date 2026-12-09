@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "Banner.c"
+#include "Stereo2d.c" /* s2d_converge, for banner_draw_stereo */
 #include "ff.h"
 #include <assert.h>
 #include <stdio.h>

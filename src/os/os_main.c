@@ -5,6 +5,7 @@
 #include "aurora.h"
 #include "account.h"
 #include "assets.h"
+#include "ui3d.h"
 #include "theme.h"
 #include "ui.h"
 #include "anim.h"
@@ -876,10 +877,48 @@ static void brightness_screen(void) {
   }
 }
 
-static AnimList set_list = {.count = SET_COUNT, .visible = SET_VISIBLE,
+static AnimList set_list = {.count = 1, .visible = SET_VISIBLE,
                             .step = ROW_STEP};
 
-/* One row's card at `y`; the selection ring is drawn separately. */
+/* Settings is grouped like the 3DS's System Settings: the first screen has
+ * the Aurora Account row, four group tiles and Close, and each group is a
+ * list of the rows below. */
+typedef struct {
+  StringId title;
+  u32 asset32, asset64;
+  const unsigned char *icon;
+  const u8 *ids;
+  u8 n;
+} SetGroup;
+
+static const u8 grp_internet[] = {SET_WIFI, SET_WIFITEST};
+static const u8 grp_display[] = {SET_THEME,         SET_ACCENT,
+                                 SET_BRIGHTNESS,    SET_STARTUP_SOUND,
+                                 SET_HOME_MUSIC,    SET_SHOP_MUSIC,
+                                 SET_MENU_SOUNDS};
+static const u8 grp_data[] = {SET_CLEAR_CACHE, SET_RESET};
+static const u8 grp_other[] = {SET_CLOCK,   SET_FULL_POWER, SET_CAMERA,
+                               SET_AUTOBOOT, SET_TOUCHCAL,  SET_UPDATE,
+                               SET_ABOUT,   SET_MODELTEST,  SET_GPUTEST,
+                               SET_CRASH};
+
+#define SET_GROUPS 4
+static const SetGroup set_groups[SET_GROUPS] = {
+    {STR_GRP_INTERNET, ASSET_ICON_GLOBE_32, ASSET_ICON_GLOBE_64,
+     icon_wifi_bits, grp_internet, sizeof(grp_internet)},
+    {STR_GRP_DISPLAY, ASSET_ICON_DISPLAY_32, ASSET_ICON_DISPLAY_64,
+     icon_brightness_bits, grp_display, sizeof(grp_display)},
+    {STR_GRP_DATA, ASSET_ICON_FOLDER_32, ASSET_ICON_FOLDER_64,
+     icon_settings_bits, grp_data, sizeof(grp_data)},
+    {STR_GRP_OTHER, ASSET_ICON_WRENCH_32, ASSET_ICON_WRENCH_64,
+     icon_settings_bits, grp_other, sizeof(grp_other)},
+};
+
+/* The group whose list is open, and the row that is chosen in it. */
+static const u8 *set_ids = grp_internet;
+static int set_n = sizeof(grp_internet);
+static int set_cur;
+
 static void settings_row(int y, int id) {
   const unsigned char *icon;
   const char *name, *value;
@@ -914,10 +953,10 @@ static void settings_paint(void) {
 
   ui_wallpaper(VRAM_BOT_A, BOT_SCREEN_WIDTH, BOT_SCREEN_HEIGHT,
                BOT_SCREEN_HEIGHT);
-  for (int i = 0; i < SET_COUNT; i++) {
+  for (int i = 0; i < set_n; i++) {
     int y = ROW_Y0 + i * ROW_STEP - scroll;
     if (y + ROW_H > 0 && y < BOT_SCREEN_HEIGHT)
-      settings_row(y, i);
+      settings_row(y, set_ids[i]);
   }
   draw_round_ring(VRAM_BOT_A, ROW_X - 3,
                   ROW_Y0 + anim_px(&set_list.ring) - scroll - 3, ROW_W + 6,
@@ -925,7 +964,9 @@ static void settings_paint(void) {
   screen_present_bottom();
 }
 
+/* `sel` is a row of the open group, not a SettingId. */
 static void settings_draw(int sel) {
+  set_cur = sel;
   anim_list_jump(&set_list, sel);
   settings_paint();
 }
@@ -946,7 +987,7 @@ static void sound_toggle(int id) {
   ui_sound_config(g_cfg.sound_off);
   ui_sound_select();
   user_config_save(&g_cfg);
-  settings_draw(id);
+  settings_draw(set_cur);
 }
 
 /* New models only: 804 MHz with the L2 cache, or the 268 MHz of an Old 3DS. */
@@ -960,7 +1001,7 @@ static void full_power_toggle(void) {
     aurora_n3ds_hardware();
   ui_sound_select();
   user_config_save(&g_cfg);
-  settings_draw(SET_FULL_POWER);
+  settings_draw(set_cur);
 }
 
 /* Permission allowing C SDK apps to access the camera (default OFF). */
@@ -970,14 +1011,14 @@ static void camera_perm_toggle(void) {
   os_cache_sync();
   ui_sound_select();
   user_config_save(&g_cfg);
-  settings_draw(SET_CAMERA);
+  settings_draw(set_cur);
 }
 
 static void autoboot_toggle(void) {
   g_cfg.autoboot ^= 1u;
   ui_sound_select();
   user_config_save(&g_cfg);
-  settings_draw(SET_AUTOBOOT);
+  settings_draw(set_cur);
 }
 
 #define SW_SIZE 40
@@ -2930,6 +2971,28 @@ static void gputest_top(void) {
   while (*e)
     e++;
   core_status(e, st + sizeof(st));
+  {
+    /* The 3D slider's last picture: how long it took to put together. */
+    u32 nc, np, us;
+    char num[12];
+    ui3d_stats(&nc, &np, &us);
+    while (*e)
+      e++;
+    if (e + 72 < st + sizeof(st)) {
+      if (e > st && e[-1] != '\n')
+        *e++ = '\n';
+      e = snd_cpy(e, "3D layers ");
+      snd_u32(num, nc);
+      e = snd_cpy(e, num);
+      e = snd_cpy(e, ", eyes ");
+      snd_u32(num, np);
+      e = snd_cpy(e, num);
+      e = snd_cpy(e, ", last ");
+      snd_u32(num, us);
+      e = snd_cpy(e, num);
+      snd_cpy(e, " us");
+    }
+  }
   hm_top_static();
   ui_icon(VRAM_TOP_LA, (TOP_SCREEN_WIDTH - 64) / 2, 30, 64, TOP_SCREEN_HEIGHT,
           ASSET_ICON_MONITOR_64, icon_boot_bits, COLOR_WHITE);
@@ -2951,7 +3014,16 @@ static void gputest_top(void) {
   screen_present_top();
 }
 
+static void gpu_test_run(void);
+
+/* Flat while it runs: it starts the GPU again and times plain presents. */
 static void gpu_test_screen(void) {
+  ui3d_suspend(1);
+  gpu_test_run();
+  ui3d_suspend(0);
+}
+
+static void gpu_test_run(void) {
   gputest_top();
   static GpuShared g;
   const char *last = 0;
@@ -3448,11 +3520,16 @@ static void reset_screen(void) {
   }
 }
 
-static void settings_open(void) {
-  wifi_saved_load();
-  account_load();
-  settings_header(ASSET_ICON_SETTINGS_64, icon_settings_bits,
-                  L(STR_SETTINGS), COLOR_WHITE);
+static void settings_group_header(const SetGroup *g) {
+  settings_header(g->asset64, g->icon, L(g->title), COLOR_WHITE);
+}
+
+/* One group's list; B goes back to the group menu. */
+static void settings_group(const SetGroup *g) {
+  set_ids = g->ids;
+  set_n = g->n;
+  set_list.count = g->n;
+  settings_group_header(g);
   int sel = 0;
   u32 frame_at = 0;
   settings_draw(sel);
@@ -3463,13 +3540,13 @@ static void settings_open(void) {
 
     if ((k & BUTTON_DUP) && sel > 0)
       sel--;
-    if ((k & BUTTON_DDOWN) && sel < SET_COUNT - 1)
+    if ((k & BUTTON_DDOWN) && sel < set_n - 1)
       sel++;
 
     int tx, ty;
     if (touch_tap(&tx, &ty)) {
       int top = anim_list_top(&set_list, sel);
-      for (int r = 0; r < SET_VISIBLE && top + r < SET_COUNT; r++) {
+      for (int r = 0; r < SET_VISIBLE && top + r < set_n; r++) {
         int y = ROW_Y0 + r * ROW_STEP;
         if (touch_in(tx, ty, ROW_X - 3, y - 3, ROW_W + 6, ROW_H + 6)) {
           sel = top + r;
@@ -3479,6 +3556,7 @@ static void settings_open(void) {
       }
     }
 
+    set_cur = sel;
     if (sel != prev) {
       if (!activate)
         ui_sound_move();
@@ -3486,7 +3564,8 @@ static void settings_open(void) {
       if (!anim_list_moving(&set_list))
         settings_paint();
     }
-    if (sel == SET_BRIGHTNESS && (k & (BUTTON_DLEFT | BUTTON_DRIGHT))) {
+    int id = set_ids[sel];
+    if (id == SET_BRIGHTNESS && (k & (BUTTON_DLEFT | BUTTON_DRIGHT))) {
       u8 level = g_brightness;
       if ((k & BUTTON_DRIGHT) && level < 4) level++;
       if ((k & BUTTON_DLEFT) && level > 0) level--;
@@ -3497,17 +3576,17 @@ static void settings_open(void) {
       user_config_save(&g_cfg);
       settings_draw(sel);
     }
-    if (is_sound_row(sel) && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
-      sound_toggle(sel);
-    if (sel == SET_FULL_POWER && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
+    if (is_sound_row(id) && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
+      sound_toggle(id);
+    if (id == SET_FULL_POWER && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
       full_power_toggle();
-    if (sel == SET_CAMERA && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
+    if (id == SET_CAMERA && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
       camera_perm_toggle();
-    if (sel == SET_AUTOBOOT && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
+    if (id == SET_AUTOBOOT && (k & (BUTTON_DLEFT | BUTTON_DRIGHT)))
       autoboot_toggle();
     if ((k & BUTTON_A) || activate) {
       void (*sub)(void) = 0;
-      switch (sel) {
+      switch (id) {
         case SET_WIFI:     sub = wifi_screen; break;
         case SET_ACCOUNT:  sub = account_open; break;
         case SET_ACCENT:   sub = accent_screen; break;
@@ -3520,7 +3599,7 @@ static void settings_open(void) {
         case SET_STARTUP_SOUND:
         case SET_HOME_MUSIC:
         case SET_SHOP_MUSIC:
-        case SET_MENU_SOUNDS: sound_toggle(sel); break;
+        case SET_MENU_SOUNDS: sound_toggle(id); break;
         case SET_TOUCHCAL: sub = touch_cal_screen; break;
         case SET_WIFITEST: sub = wifi_test_screen; break;
         case SET_GPUTEST:  sub = gpu_test_screen; break;
@@ -3528,8 +3607,7 @@ static void settings_open(void) {
           ui_sound_select();
           open_screen(model_screen);
           ui_sound_home_lost();
-          settings_header(ASSET_ICON_SETTINGS_64, icon_settings_bits,
-                          L(STR_SETTINGS), COLOR_WHITE);
+          settings_group_header(g);
           settings_draw(sel);
           break;
         case SET_CLEAR_CACHE:
@@ -3562,8 +3640,7 @@ static void settings_open(void) {
       if (sub) {
         ui_sound_select();
         open_screen(sub);
-        settings_header(ASSET_ICON_SETTINGS_64, icon_settings_bits,
-                        L(STR_SETTINGS), COLOR_WHITE);
+        settings_group_header(g);
         settings_draw(sel);
       }
     }
@@ -3574,6 +3651,130 @@ static void settings_open(void) {
     int ms = anim_frame(&frame_at);
     if (ms && anim_list_step(&set_list, ms))
       settings_paint();
+    ui_idle();
+  }
+}
+
+/* The group menu: 0 the Account row, 1..4 the tiles (two by two), 5 Close. */
+#define SG_TILE_GAP 8
+#define SG_TILE_W   ((ROW_W - SG_TILE_GAP) / 2)
+#define SG_TILE_H   64
+#define SG_GRID_Y   (ROW_Y0 + ROW_H + SG_TILE_GAP)
+#define SG_CLOSE_Y  (SG_GRID_Y + 2 * SG_TILE_H + 2 * SG_TILE_GAP)
+#define SG_ITEMS    (SET_GROUPS + 2)
+#define SG_CLOSE    (SET_GROUPS + 1)
+
+static void sg_rect(int i, int *x, int *y, int *w, int *h) {
+  if (i == 0 || i == SG_CLOSE) {
+    *x = ROW_X;
+    *y = i == 0 ? ROW_Y0 : SG_CLOSE_Y;
+    *w = ROW_W;
+    *h = ROW_H;
+    return;
+  }
+  *x = ROW_X + ((i - 1) & 1) * (SG_TILE_W + SG_TILE_GAP);
+  *y = SG_GRID_Y + ((i - 1) >> 1) * (SG_TILE_H + SG_TILE_GAP);
+  *w = SG_TILE_W;
+  *h = SG_TILE_H;
+}
+
+static void sg_top(void) {
+  hm_top_static();
+  ui_icon(VRAM_TOP_LA, (TOP_SCREEN_WIDTH - 96) / 2, 40, 96, TOP_SCREEN_HEIGHT,
+          ASSET_ICON_SETTINGS_64, icon_settings_bits, COLOR_WHITE);
+  ui_text_mid(VRAM_TOP_LA, TOP_SCREEN_WIDTH / 2, 144, TOP_SCREEN_HEIGHT,
+              L(STR_SYSTEM_SETTINGS), COLOR_WHITE, COLOR_HM_BG_BOT, &ui_title);
+  ui_text_mid(VRAM_TOP_LA, TOP_SCREEN_WIDTH / 2, 184, TOP_SCREEN_HEIGHT,
+              AURORA_VERSION, COLOR_HM_TEXT2, COLOR_HM_BG_BOT, &ui_small);
+  screen_present_top();
+}
+
+static void sg_paint(int sel) {
+  volatile u8 *fb = VRAM_BOT_A;
+  int x, y, w, h;
+  ui_wallpaper(fb, BOT_SCREEN_WIDTH, BOT_SCREEN_HEIGHT, BOT_SCREEN_HEIGHT);
+  settings_row(ROW_Y0, SET_ACCOUNT);
+  for (int g = 0; g < SET_GROUPS; g++) {
+    const SetGroup *grp = &set_groups[g];
+    sg_rect(g + 1, &x, &y, &w, &h);
+    draw_gradient_round_rect(fb, x, y, w, h, 10, BOT_SCREEN_HEIGHT,
+                             COLOR_HM_SLOT_TOP, COLOR_HM_SLOT_BOT);
+    ui_icon(fb, x + (w - 32) / 2, y + 7, 32, BOT_SCREEN_HEIGHT, grp->asset32,
+            grp->icon, COLOR_WHITE);
+    ui_text_mid_fit(fb, x + w / 2, y + h - 8 - ui_th(&ui_font),
+                    BOT_SCREEN_HEIGHT, L(grp->title), w - 10, COLOR_WHITE,
+                    COLOR_HM_SLOT, &ui_font);
+  }
+  sg_rect(SG_CLOSE, &x, &y, &w, &h);
+  draw_gradient_round_rect(fb, x, y, w, h, 8, BOT_SCREEN_HEIGHT,
+                           COLOR_HM_SLOT_TOP, COLOR_HM_SLOT_BOT);
+  ui_text_mid(fb, x + w / 2, y + (h - ui_th(&ui_font)) / 2, BOT_SCREEN_HEIGHT,
+              L(STR_CLOSE), COLOR_WHITE, COLOR_HM_SLOT, &ui_font);
+  sg_rect(sel, &x, &y, &w, &h);
+  draw_round_ring(fb, x - 3, y - 3, w + 6, h + 6, sel >= 1 && sel <= SET_GROUPS
+                  ? 13 : 11, 4, BOT_SCREEN_HEIGHT, g_accent);
+  screen_present_bottom();
+}
+
+/* Where the D-pad goes from `sel`; `col` is the grid column last used. */
+static int sg_move(int sel, u32 k, int *col) {
+  if (sel >= 1 && sel <= SET_GROUPS)
+    *col = (sel - 1) & 1;
+  if (k & BUTTON_DUP)
+    return sel == SG_CLOSE ? 3 + *col : sel >= 3 && sel <= 4 ? sel - 2 : 0;
+  if (k & BUTTON_DDOWN)
+    return sel == 0 ? 1 + *col : sel <= 2 ? sel + 2 : SG_CLOSE;
+  if ((k & BUTTON_DLEFT) && (sel == 2 || sel == 4))
+    return sel - 1;
+  if ((k & BUTTON_DRIGHT) && (sel == 1 || sel == 3))
+    return sel + 1;
+  return sel;
+}
+
+static const SetGroup *sg_opened;
+static void sg_group_screen(void) { settings_group(sg_opened); }
+
+static void settings_open(void) {
+  int sel = 1, col = 0;
+  wifi_saved_load();
+  account_load();
+  sg_top();
+  sg_paint(sel);
+  while (1) {
+    u32 k = get_keys_down();
+    int next = sg_move(sel, k, &col), tx, ty, activate = 0;
+    if (touch_tap(&tx, &ty))
+      for (int i = 0; i < SG_ITEMS; i++) {
+        int x, y, w, h;
+        sg_rect(i, &x, &y, &w, &h);
+        if (touch_in(tx, ty, x - 3, y - 3, w + 6, h + 6)) {
+          next = i;
+          activate = 1;
+          break;
+        }
+      }
+    if (next != sel) {
+      if (!activate)
+        ui_sound_move();
+      sel = next;
+      sg_paint(sel);
+    }
+    if ((k & BUTTON_B) || ((activate || (k & BUTTON_A)) && sel == SG_CLOSE)) {
+      ui_sound_back();
+      return;
+    }
+    if (activate || (k & BUTTON_A)) {
+      ui_sound_select();
+      if (sel == 0) {
+        open_screen(account_open);
+        account_load();
+      } else {
+        sg_opened = &set_groups[sel - 1];
+        open_screen(sg_group_screen);
+      }
+      sg_top();
+      sg_paint(sel);
+    }
     ui_idle();
   }
 }
@@ -3952,6 +4153,7 @@ static void os_start_file(const char *path, int system) {
     aurora_c_data_make(path); /* where the app's app_dir() points */
   f_mount(NULL, "", 0);
 
+  ui3d_off();   /* apps start in 2D and run their own 3D */
   gpu_show_a(); /* the app draws to framebuffer A */
   if (system) {
     audio_voices_stop();
@@ -4437,6 +4639,7 @@ static int os_gpu_start(void) {
   g_screen_wait = gpu_wait_idle;
   screen_use_backbuffer(1);
   gpu_up = 1;
+  ui3d_init(); /* the 3D slider on the OS's screens */
   return 1;
 }
 

@@ -1499,6 +1499,21 @@ static const char *const T[STR_COUNT][LANG_COUNT] = {
     /* STR_FULL_POWER   */
     {"Full power", "M\u00E1xima potencia", "Pleine puissance",
      "Pot\u00EAncia m\u00E1xima"},
+    /* STR_SYSTEM_SETTINGS */
+    {"System Settings", "Configuraci\u00F3n de la consola",
+     "Param\u00E8tres de la console", "Defini\u00E7\u00F5es da consola"},
+    /* STR_GRP_INTERNET */
+    {"Internet Settings", "Internet", "Internet", "Internet"},
+    /* STR_GRP_DISPLAY */
+    {"Display & Sound", "Pantalla y sonido", "\u00C9cran et son",
+     "Ecr\u00E3 e som"},
+    /* STR_GRP_DATA */
+    {"Data Management", "Gesti\u00F3n de datos", "Gestion des donn\u00E9es",
+     "Gest\u00E3o de dados"},
+    /* STR_GRP_OTHER */
+    {"Other Settings", "Otros ajustes", "Autres param\u00E8tres",
+     "Outras defini\u00E7\u00F5es"},
+    /* STR_CLOSE        */ {"Close", "Cerrar", "Fermer", "Fechar"},
 };
 
 const char *L(StringId id) {

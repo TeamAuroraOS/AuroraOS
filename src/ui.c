@@ -15,6 +15,8 @@ extern void os_dcache_flush(void);
 
 #define UI_FRAME_US 1000u
 
+void (*g_ui_idle_hook)(void) = 0;
+
 void ui_idle(void) {
   static u32 frame_ticks;
   u32 t0;
@@ -22,6 +24,8 @@ void ui_idle(void) {
   anim_flush(); /* a transition left waiting on a screen that never presented */
   gpu_wait_idle();
   g_blit_src = 0; /* collected here, so the per-draw guard stays a bare compare */
+  if (g_ui_idle_hook)
+    g_ui_idle_hook();
   if (!timer_calibrated()) {
     delay(7000); /* no calibrated timer: roughly a millisecond of nops */
     return;
