@@ -339,8 +339,8 @@ bool snd_available(void);
  * quiet, and past four seconds a moment of what played before can come
  * round again, until the loop runs (or music_update()). Needs
  * app_from_home(). Core 158 or later is best: the music follows where the
- * sound hardware is, where older cores can only go by the time, which
- * drifts (a new song starts afresh). Fades and pauses are instant from core
+ * sound hardware is, where older cores can only go by the time, which on a
+ * console is not close enough (a new song starts afresh). Fades and pauses are instant from core
  * 157 and lag by up to two seconds before. A video uses the same voices, so starting
  * one stops the music. */
 

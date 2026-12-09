@@ -4,11 +4,11 @@
  * The core plays two looping rings of 16-bit samples, a side each, on voices
  * 6 and 7: the stream it has run for video since core 125, started through
  * VideoMail rather than a command (include/video.h). From core 158 the mail
- * says where CSND is reading (audio_pos); CSND's clock is not core 0's, so
- * working it out from the time drifts, and on a console a song died within a
- * play-through that way. Older cores, or a console where the address does
- * not move, fall back to the time, and each song starts the stream afresh so
- * no drift carries over. Each app_loop() this code decodes ahead of that
+ * says where CSND is reading (audio_pos). Worked out from the time alone, on
+ * a console the music crackled and then died, though the two clocks agree
+ * (to 0.05%): CSND reads a little behind where the time says. Older cores,
+ * or a console where the address does not move, fall back to the time, and
+ * each song starts the stream afresh so nothing wrong carries over. Each app_loop() this code decodes ahead of that
  * position, up to about two seconds, and silences what was played a little
  * before it, so a stall plays silence rather than old sound. Every position
  * below is in samples since the stream started; the rings wrap it.
@@ -757,8 +757,8 @@ static bool play(const char *path, bool loop) {
     return false;
   }
   g_s.looping = loop;
-  /* Without CSND's address the time drifts from it, so every song starts
-   * the stream again, from nothing. */
+  /* Without CSND's address, going by the time, every song starts the
+   * stream again, from nothing. */
   if (!g_stream || g_stream_rate != g_s.rate || g_pos_mode != 1) {
     if (!stream_start(g_s.rate)) {
       f_close(&g_s.f);

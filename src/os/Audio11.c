@@ -228,8 +228,8 @@ void audio11_stream(uint32_t left, uint32_t right, uint32_t bytes, uint32_t rate
  * when it is not playing (core 158). While a channel plays, its address
  * register reads back the address of the sample being fetched, which is how
  * the CSND module reports a channel's position (3dbrew, CSND Shared Memory).
- * CSND's clock and the core's are not the same clock, so this, not the time,
- * is where the stream is. */
+ * Working it out from the time put it a little ahead of where CSND really
+ * reads, which crackled on a console (the two clocks agree, to 0.05%). */
 uint32_t audio11_stream_pos(void) {
   return stream_on ? MMIO32(CSND_CH_SAD(STREAM_L)) : 0u;
 }

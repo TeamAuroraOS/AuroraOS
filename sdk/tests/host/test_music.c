@@ -4,8 +4,9 @@
  * channels when audio_seq moves, takes audio_live_vol from core 157, and
  * plays the rings as CSND would, keeping every sample it plays; from core
  * 158 it publishes where CSND is reading (audio_pos). CSND can be made to run
- * faster or slower than the clock says (k.speed), as it did on a console,
- * and its address register can be made to stick (k.stuck). So the checks are
+ * faster or slower than the clock says (k.speed; on a console the two agree
+ * to 0.05%, but the runtime must not depend on it), and its address
+ * register can be made to stick (k.stuck). So the checks are
  * on what the speakers would have played, sample for sample,
  * against the songs as sdk/qoaconv.py decodes them (run.py's
  * music_fixtures()). */

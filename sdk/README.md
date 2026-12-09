@@ -781,13 +781,14 @@ A video uses the same two voices, so starting one stops the music.
 
 **The core**: music needs core 125 or later, whose sound stream it uses (the
 one video plays through), and is best from core 158, which says where the
-sound hardware (CSND) is reading. CSND keeps its own time: on a console,
-working its position out from the core's clock drifted until the music
-crackled and then died within a minute, so from core 158 the runtime
-follows CSND's address instead (checking each second that it moves as it
-should, and going back to the clock if not). On an older core it goes by the
-clock, and every song starts the stream afresh so the drift does not carry
-over. From core 157 the core also sets the music's volume as it plays, so
+sound hardware (CSND) is reading. On a console, working CSND's position
+out from the core's clock made the music crackle and then die, though the
+two clocks agree to 0.05%: CSND reads a little behind where the time says.
+So from core 158 the runtime follows CSND's address instead (checking each
+second that it moves as it should, and going back to the clock if not), and
+only silences what was played well behind it. On an older core it goes by
+the clock, and every song starts the stream afresh, so nothing that goes
+wrong carries over to the next. From core 157 the core also sets the music's volume as it plays, so
 fades and pauses are immediate, and keeps effects off its two voices; on an
 older core the volume goes into the samples as they are decoded, so a change
 is heard as far ahead as they have been decoded, up to two seconds.
@@ -1146,9 +1147,10 @@ and `examples/videotest`. The first such build also compiles FFmpeg
   C-stick, 60 fps); not yet on an Old 3DS. GPU 2D (SDK 1.10) was checked
   on a PC the same way, and its `sprites2d` example on a console
   (2026-12-08). Streamed music (SDK 1.11) is checked on a PC against a
-  model of the core and CSND (`tests/host`, `test_music.c`). Its first run
-  on a console, by the clock alone, crackled and died; core 158's position
-  and the runtime that follows it are not yet tried there.
+  model of the core and CSND (`tests/host`, `test_music.c`), and on a
+  console with core 158 (2026-12-08: the `music` example, following CSND's
+  address, no drift to speak of, no underruns). Its first run there, by the
+  clock alone, crackled and died.
 * The network is HTTP and HTTPS (TLS 1.2 only) over the saved Wi-Fi network,
   one call at a time, requests up to 2 KB and responses up to 960 KB
   (1020 KB before core 127; `http_download()` for bigger files), and BSD
