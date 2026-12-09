@@ -49,7 +49,7 @@ void ft_reset(FtState *s); /* forgets the face; keeps `tick` */
 
 /* The barrier position for a face centred `cx16` sixteenths of a pixel
  * across the halved picture, in 1/256 positions from 0 up to (not including) 12 * 256:
- * centre + gain * x, x running -1..1 across the picture (negated when
+ * centre + gain * x, x running -0.5..0.5 across the picture (negated when
  * `reverse`), wrapped round the twelve positions. */
 int ft_position_256(int cx16, int centre_256, int gain_256, int reverse);
 

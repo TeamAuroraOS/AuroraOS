@@ -155,7 +155,7 @@ citro3d's `Mtx_PerspStereoTilt` layout. The software renderer's `eye` and
 ## Head tracking (New 3DS)
 
 The mask has twelve positions because the slits must sit where the viewer's
-eyes are: a head that moves sideways by a twelfth of the distance between
+eyes are: a head that moves sideways by a sixth of the distance between
 the eyes needs the next position. With the slider up on a New 3DS or New 3DS
 XL (and Settings > Display & Sound > Head tracking on, the default), the OS
 watches the viewer with the front camera, as super-stable 3D does:
@@ -172,11 +172,15 @@ watches the viewer with the front camera, as super-stable 3D does:
    last face it looks first, at sizes close to its own, about 5,000 windows;
    with no face in view it searches everything, about 30,000, only every
    third frame. The face's centre is kept to a sixteenth of a pixel, since a
-   pixel is half a position.
+   pixel is a quarter of a position.
 3. The centre becomes a position the way QTM does it (constants read from its
-   dump): `position = centre + x * 38.1`, `x` running -1..1 across the
+   dump): `position = centre + x * 38.1`, `x` running -0.5..0.5 across the
    picture, 38.1 = 301 mm (the viewing distance QTM assumes) x 12 x tan(66.4
-   deg / 2) (the camera's field of view) / 62 mm (the eyes' distance). It is
+   deg / 2) (the camera's field of view) / 62 mm (the eyes' distance). So a
+   head moving about 10 mm at 30 cm needs the next position, which fits the
+   optics: shifting the mask a whole period (twelve positions) moves the
+   viewing zones by two eye distances. Up to core 160 Aurora took `x` as
+   -1..1 and moved the barrier twice as far as the head. It is
    smoothed (half way each frame), held unless it is 40/256 of a position past
    the halfway point to the next (so it does not flicker between two), and
    written as the mask's pattern from the next alternation on

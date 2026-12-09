@@ -196,8 +196,8 @@ static int search(FtState *s, int lo, int hi, int rx, int ry, int rw, int rh,
     out->y = mean[best].y;
     out->size = mean[best].size;
     out->votes = votes[best];
-    /* The centre to a sixteenth of a pixel: a pixel here is half a barrier
-     * position, so the mean of the detections is worth keeping. */
+    /* The centre to a sixteenth of a pixel: a pixel here is a quarter of a
+     * barrier position, so the mean of the detections is worth keeping. */
     out->cx16 = (sx[best] * 16 + ss[best] * 8) / votes[best];
   }
   return out->found;
@@ -236,9 +236,9 @@ int ft_detect(FtState *s, FtFace *out) {
 }
 
 int ft_position_256(int cx16, int centre_256, int gain_256, int reverse) {
-  /* Twice the offset from the middle, over the width: -1 at the left edge,
-   * +1 at the right, times the gain, in one division. */
-  int d = 2 * cx16 - FT_W * 16, p;
+  /* The offset from the middle over the width, -0.5 at the left edge and
+   * +0.5 at the right as in QTM, times the gain, in one division. */
+  int d = cx16 - FT_W * 8, p;
   if (reverse)
     d = -d;
   p = centre_256 + (d * gain_256) / (FT_W * 16);

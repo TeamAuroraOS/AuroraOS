@@ -15,9 +15,9 @@ It checks:
   pixel by pixel (so the integral image, the corners, the LBP code's bit order
   and the leaf choice all agree), and some windows get past the first stage;
 * `ft_position_256()`: a centred face gives the centre, the edges give the
-  centre plus or minus the gain (wrapped round twelve), reverse mirrors it,
-  every result is in range, and two pixels from the middle is about one
-  position.
+  centre plus or minus half the gain (QTM's x runs -0.5..0.5; wrapped round
+  twelve), reverse mirrors it, every result is in range, and four pixels from
+  the middle is about one position.
 
 Pictures given after it are looked at the way the core looks at the camera's
 frames (cut to 4:3 and halved to 160 x 120 grey; needs Pillow for anything

@@ -474,6 +474,12 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 161** (2026-12-09): head tracking moved the barrier twice as far as
+  the head. QTM's `x` runs -0.5..0.5 across the picture, not -1..1 (read again
+  from its position function), so `ft_position_256()` now gives half the
+  offset. The camera's framing also stops waiting forever for a gap between
+  frames that a gapless stream never has, which could leave tracking stuck on
+  its first frame. See [`stereo3d.md`](stereo3d.md), "Head tracking".
 - **Core 160** (2026-12-08): DNS falls back to 1.1.1.1 and 8.8.8.8 when the
   server DHCP gave does not answer, and keeps asking the one that answered;
   see [`wifi.md`](wifi.md), "When the network's own DNS server does not

@@ -7,9 +7,9 @@
  *
  * The patterns are QTM's, in QTM's order (read from its table in a dump of the
  * console's own QTM module, 2026-12-08), so a position here is the position
- * QTM and System Settings mean: each step moves the slits by one unit, the
- * width a viewer's eyes move by a twelfth of their distance apart at the
- * best viewing distance. The pattern QTM shows with super-stable 3D off sits
+ * QTM and System Settings mean: each step moves the slits by one unit, which
+ * follows a head moving a sixth of the eyes' distance apart at the best
+ * viewing distance. The pattern QTM shows with super-stable 3D off sits
  * between positions 5 and 6, with slits one unit narrower. */
 
 #include <stdint.h>
@@ -23,13 +23,14 @@ static const uint16_t barrier_patterns[BARRIER_POSITIONS] = {
 #define BARRIER_FIXED 0xE0Fu
 
 /* Head tracking, from the same dump: QTM turns where the eyes' midpoint is
- * across the inner camera's picture (-1 at one edge, +1 at the other) into
- * positions by
+ * across the inner camera's picture (x / width - 0.5: -0.5 at one edge, +0.5
+ * at the other) into positions by
  *     position = centre + x * BARRIER_GAIN,
  * BARRIER_GAIN = 301 mm (the viewing distance it assumes) * 12
  *               * tan(66.4 deg / 2) (the camera's horizontal field of view)
  *               / 62 mm (the distance between the eyes) = 38.1,
- * its default centre 6.5, which System Settings' calibration moves by up to
+ * so a head moving 10 mm (twelve positions are two eye distances) needs one
+ * step; its default centre 6.5, which System Settings' calibration moves by up to
  * one either way. Aurora starts at 6, the position that looked sharpest
  * straight on on the first console tried; Settings moves it. Kept in 1/256
  * units. */

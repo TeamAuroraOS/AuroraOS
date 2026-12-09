@@ -134,10 +134,11 @@ static void test_position(void) {
   p = ft_position_256(FT_W * 8, 6 * 256, 9759, 0);
   CHECK(p == 6 * 256, "centred face: the centre (%d)", p);
   p = ft_position_256(FT_W * 16, 6 * 256, 9759, 0);
-  CHECK(p == ((6 * 256 + 9759) % (12 * 256)), "right edge: centre + gain (%d)", p);
+  CHECK(p == ((6 * 256 + 9759 / 2) % (12 * 256)),
+        "right edge: centre + half the gain (%d)", p);
   p = ft_position_256(0, 6 * 256, 9759, 0);
   {
-    int want = (6 * 256 - 9759) % (12 * 256);
+    int want = (6 * 256 - 9759 / 2) % (12 * 256);
     if (want < 0)
       want += 12 * 256;
     CHECK(p == want, "left edge wraps round (%d, want %d)", p, want);
@@ -152,10 +153,10 @@ static void test_position(void) {
       break;
     }
   }
-  /* One position per twelfth of the eyes' distance: a face moving 1/38 of
-   * the half picture moves the barrier by one. */
-  p = ft_position_256(FT_W * 8 + 34, 0, 9759, 0); /* 2.1 px */
-  CHECK(p > 240 && p < 260, "two pixels right of centre is about one step (%d)", p);
+  /* QTM's x runs -0.5..0.5, so a face moving 1/38 of the whole picture
+   * (about 10 mm of head at 30 cm) moves the barrier by one. */
+  p = ft_position_256(FT_W * 8 + 67, 0, 9759, 0); /* 4.2 px */
+  CHECK(p > 245 && p < 265, "four pixels right of centre is about one step (%d)", p);
 }
 
 static int load_pgm(const char *path) {

@@ -727,7 +727,9 @@ void cam11_tick(void) {
       if (g_need_gap) {
         while (n--)
           (void)cam_fifo_word();
-        if (!g_gapless && g_since_gap > 2u * CAM_FRAME_WORDS) {
+        /* Also once gapless: tracking and overruns ask for a gap again, and a
+         * stream with none would otherwise never deliver another frame. */
+        if (g_since_gap > 2u * CAM_FRAME_WORDS) {
           g_gapless = 1;
           g_need_gap = 0;
           g_pos = 0;
