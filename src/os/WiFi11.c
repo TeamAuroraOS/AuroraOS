@@ -1574,6 +1574,7 @@ static uint32_t g_ping_seq, g_ping_t;
  * the round trip and the ICMP error; and the last DNS answer. */
 static int g_ping_got;
 static uint32_t g_ping_rtt, g_ping_err, g_dns_ip;
+static uint32_t g_dns_good; /* the name server that last answered, 0 for none */
 
 /* WPA2: the handshake state, from wpa_begin to the end of the join or the
  * session; g_wpa_hit once message 3 has been answered. */
@@ -1848,6 +1849,7 @@ static void wifi_net_run(WifiShared *w) {
   w->mask = n->mask;
   w->gw = n->gw;
   w->dns = n->dns;
+  g_dns_good = 0; /* a new network: its own server first */
   w->dhcp_server = n->server;
   w->lease = n->lease;
   wifi_conn_stage(w, WIFI_CONN_IP);
@@ -2570,21 +2572,25 @@ static int wifi_mac_for(WifiShared *w, uint32_t ip, uint8_t *mac,
   return 1;
 }
 
-static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
-  static char name[256];
+/* The name servers DNS asks, in turn: the one DHCP gave (or the router),
+ * then two public ones, since a network whose own server does not answer
+ * (a router with its DNS relay off, a filter that drops the console's
+ * queries) left the console with ping by address and nothing else: no
+ * account, no aShop, no `curl`. The first to answer is asked first from then
+ * on, until the next join. */
+#define DNS_PUBLIC_1 0x01010101u /* 1.1.1.1 */
+#define DNS_PUBLIC_2 0x08080808u /* 8.8.8.8 */
+
+/* One server, `tries` queries of `ms` each: 1 with an answer (io->status
+ * says which), 0 if none came. */
+static int dns_ask(WifiShared *w, WifiNetIo *io, uint32_t server,
+                   const char *name, uint32_t tries, uint32_t ms) {
   static uint8_t f[NET_FRAME_MAX];
   NetState *n = &g_net;
   uint8_t mac[6];
-  uint32_t i = 0, server = n->dns ? n->dns : n->gw;
-  for (; i < sizeof(name) - 1u && io->name[i]; i++)
-    name[i] = io->name[i];
-  name[i] = '\0';
-  if (!wifi_mac_for(w, server, mac, ms)) {
-    io->status = WIFI_NETS_NOHOST;
-    return;
-  }
-  io->status = WIFI_NETS_TIMEOUT;
-  for (uint32_t k = 0; k < 3u && g_link > 0; k++) {
+  if (!server || !wifi_mac_for(w, server, mac, ms))
+    return 0;
+  for (uint32_t k = 0; k < tries && g_link > 0; k++) {
     uint32_t r = wifi_now();
     n->dns_id = (uint16_t)(r ^ (r >> 16));
     n->dns_port = (uint16_t)(0xC000u | (r & 0x3FFFu));
@@ -2593,7 +2599,7 @@ static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
     uint32_t len = net_dns(n, f, server, mac, name);
     if (!len) {
       io->status = WIFI_NETS_BADNAME;
-      break;
+      return 1;
     }
     g_net_want = NET_BIT(NET_RX_DNS);
     g_net_hit = 0;
@@ -2609,9 +2615,47 @@ static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
       io->status = g_dns_ip               ? WIFI_NETS_OK
                    : n->dns_rcode == 3u ? WIFI_NETS_NONAME
                                          : WIFI_NETS_DNSFAIL;
-      break;
+      return 1;
     }
   }
+  return 0;
+}
+
+static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
+  static char name[256];
+  NetState *n = &g_net;
+  uint32_t i = 0, own = n->dns ? n->dns : n->gw;
+  uint32_t order[4] = {g_dns_good, own, DNS_PUBLIC_1, DNS_PUBLIC_2};
+  int any_mac = 0;
+  for (; i < sizeof(name) - 1u && io->name[i]; i++)
+    name[i] = io->name[i];
+  name[i] = '\0';
+  io->status = WIFI_NETS_TIMEOUT;
+  /* The caller's time is spread over the servers: the one that answered last
+   * gets two tries, every other one a single try, at most two seconds. */
+  if (ms > 2000u)
+    ms = 2000u;
+  for (uint32_t s = 0; s < 4u && g_link > 0; s++) {
+    uint32_t server = order[s];
+    int seen = 0;
+    for (uint32_t j = 0; j < s; j++)
+      seen |= order[j] == server;
+    if (!server || seen)
+      continue;
+    any_mac = 1;
+    if (dns_ask(w, io, server, name, server == g_dns_good ? 2u : 1u, ms)) {
+      /* An address or "no such name" settles it; a server that answers with
+       * a failure (SERVFAIL, REFUSED) is passed over for the next. */
+      if (io->status == WIFI_NETS_OK || io->status == WIFI_NETS_NONAME) {
+        g_dns_good = server;
+        break;
+      }
+      if (io->status == WIFI_NETS_BADNAME)
+        break;
+    }
+  }
+  if (!any_mac)
+    io->status = WIFI_NETS_NOHOST;
   g_net_want = 0;
   n->dns_port = 0;
 }

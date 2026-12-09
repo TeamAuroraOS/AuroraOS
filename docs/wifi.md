@@ -575,7 +575,7 @@ if it cannot, the session ends and the answer is `WIFI_NETS_NOLINK`.
 | Op | Does |
 |----|------|
 | `STATUS` | only that: whether the session is still good |
-| `DNS` | an A query for `name` to the DNS server DHCP gave (the router if none), up to three tries; `ip`, or `NONAME` (NXDOMAIN), `DNSFAIL`, `BADNAME`, `TIMEOUT` |
+| `DNS` | an A query for `name`: since core 160 to the server that last answered, then the one DHCP gave (the router if none), then 1.1.1.1 and 8.8.8.8, one try each (two for the last good one), at most 2 s a try; a server that answers with a failure (SERVFAIL, REFUSED) is passed over. `ip`, or `NONAME` (NXDOMAIN), `DNSFAIL`, `BADNAME`, `TIMEOUT` (before core 160: the DHCP server alone, up to three tries) |
 | `PING` | one echo to `ip` with `seq`: 56 data bytes as Linux sends; `rtt_us`, `ttl`, `bytes`, `from`, or `ICMPERR` with the type and code of an unreachable or time-exceeded that quotes our echo |
 | `LEAVE` | `WMI_DISCONNECT`, and the session ends |
 | `HTTP` | one HTTP exchange over TCP with `ip`:`port` (core 114): the request at `WIFI_HTTP_REQ` (`0x233B9000`, 2 KB) goes out, the reply comes back at `WIFI_HTTP_RESP` (`0x23200000`, 960 KB from core 127, 1020 KB in cores 115-126, 8 KB at `0x233B9800` before core 115) until the server closes or its `Content-Length` is in; `resp_len`, `stage`, `resent`, or `REFUSED` (RST), `TOOBIG`, `TIMEOUT` |
@@ -790,6 +790,19 @@ probe, a boot or a network operation, and keeps them off while a `TCP_BG`
 connection or the UDP port is up. The clock is left alone. They stay on while
 other cores run jobs, since the L2 is theirs too. This was built, not yet tried
 on a console. Expect the download rate of before core 124 (about 160 KB/s).
+
+### When the network's own DNS server does not answer
+
+Reported on a New 3DS (2026-12-08, Beta 8 and Beta 9 alike): Wi-Fi joins,
+`ping 1.1.1.1` works, but `ping example.com` says "Temporary failure in name
+resolution", Aurora accounts time out and aShop cannot be reached. Every one
+of those starts with a name look-up, and only the server DHCP named was ever
+asked, so a router with its DNS relay off (or a filter that drops the
+console's queries) left the console with addresses and no names. The Account
+API was answering all along (`/v1/health`). From core 160 `wifi_op_dns` falls
+back to 1.1.1.1 and 8.8.8.8 and keeps asking whichever answered first, until
+the next join, and the terminal's `ping` says which servers it asked when a
+look-up fails. Not yet confirmed on that console.
 
 ### When a session stops working
 

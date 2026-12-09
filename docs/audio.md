@@ -474,6 +474,10 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 160** (2026-12-08): DNS falls back to 1.1.1.1 and 8.8.8.8 when the
+  server DHCP gave does not answer, and keeps asking the one that answered;
+  see [`wifi.md`](wifi.md), "When the network's own DNS server does not
+  answer".
 - **Core 159** (2026-12-08): head tracking for the New 3DS's 3D.
   `CAM_OP_TRACK` runs the front camera with its frames kept on the core,
   each one searched for the viewer's face (`src/os/FaceTrack.c`) with the

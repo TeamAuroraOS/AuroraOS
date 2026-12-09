@@ -1880,8 +1880,22 @@ static void cmd_ping(int argc, char **argv) {
                 ? "Name or service not known"
             : st == WIFI_NETS_DNSFAIL ? "No address associated with hostname"
                                       : "Temporary failure in name resolution");
-      if (st == WIFI_NETS_NOLINK)
+      if (st == WIFI_NETS_NOLINK) {
         t_line("the Wi-Fi link dropped", TC_DIM);
+      } else if (st == WIFI_NETS_TIMEOUT || st == WIFI_NETS_NOHOST ||
+                 st == WIFI_NETS_DNSFAIL) {
+        /* Which servers were asked, so a network whose own one is the
+         * trouble can be told from one that blocks DNS altogether. */
+        const volatile WifiShared *ws =
+            (const volatile WifiShared *)WIFI_SHARED_ADDR;
+        char *q;
+        os_cache_sync();
+        q = t_cpy(line, "asked ");
+        q = t_ip(q, ws->dns ? ws->dns : ws->gw);
+        t_cpy(q, ws->dns ? " (DHCP), 1.1.1.1 and 8.8.8.8"
+                         : " (the router), 1.1.1.1 and 8.8.8.8");
+        t_line(line, TC_DIM);
+      }
       return;
     }
     ip = r.ip;
