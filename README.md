@@ -125,7 +125,7 @@ Settings. More in [`docs/home.md`](docs/home.md).
 * [`docs/soft3d.md`](docs/soft3d.md): the software 3D renderer
 * [`docs/video.md`](docs/video.md): video playback in apps
 * [`auric-lang/README.md`](auric-lang/README.md): the Auric language and compiler
-* [`sdk/README.md`](sdk/README.md): writing apps in C, in 2D and 3D
+* [`sdk/README.md`](sdk/README.md): writing apps in C, in 2D and 3D, and in Rust
 * [`cpu-stress/README.md`](cpu-stress/README.md): the CPU stress test and its results
 
 ## License

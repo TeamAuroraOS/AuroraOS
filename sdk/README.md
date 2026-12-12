@@ -23,6 +23,9 @@ website show "C SDK" under its name, and the console installs it into
 `SD:/Aurora/Apps/C`. Only consoles on Beta 6 v0.1.5 or later are offered it,
 since older ones refuse `AURC` files.
 
+Apps can also be written in Rust, on the same runtime: see
+[Writing apps in Rust](#writing-apps-in-rust).
+
 ```c
 #include <aurora_app.h>
 #include <stdio.h>
@@ -49,6 +52,7 @@ int main(void) {
 * [Memory](#memory)
 * [Building](#building)
 * [Examples](#examples)
+* [Writing apps in Rust](#writing-apps-in-rust)
 * [How it works](#how-it-works)
 * [Limits](#limits)
 * [Licences](#licences)
@@ -936,6 +940,52 @@ on a PC against a model of the ARM11 core: `py sdk/tests/host/run.py`
 ```
 py sdk/aurcc.py build sdk/examples/bricks -o Bricks.bin
 ```
+
+## Writing apps in Rust
+
+[aurora-rs](https://github.com/Belligerently/aurora-rs) is a Rust crate for
+the API above. It links your Rust code with this SDK's runtime, the same one
+`aurcc.py` uses, so the result is an ordinary `AURC` app for
+`SD:/Aurora/Apps/C` and the Home Menu shows "C SDK" under its name, as for a
+C app. It builds on stable Rust; apps are `#![no_std]` with `alloc`, and
+`Vec`, `String` and `format!` use the same 16 MB heap.
+
+It covers all of `aurora_app.h`: the screens and fonts, input, sound and
+music, files and `romfs:/`, the system, the camera, the network (HTTP and
+HTTPS, TCP and UDP sockets), 2D drawn by the GPU, and 3D with models,
+animation and stereoscopic 3D. A panic shows its message and where it
+happened.
+
+```rust
+#![no_std]
+
+use aurora::*;
+
+aurora::main!(main);
+
+fn main() {
+    while app_loop() {
+        if keys_down().contains(Keys::START) {
+            break;
+        }
+        Screen::Top.clear(Color::BLACK);
+        Screen::Top.print(10, 10, Font::Title, Color::WHITE, "Hello from Rust!");
+    }
+}
+```
+
+You need devkitARM as for C, Python 3.9 or newer, Rust 1.89 or newer with
+`rustup target add armv5te-unknown-linux-gnueabi`, and this checkout of
+AuroraOS for the runtime. From a clone of aurora-rs:
+
+```
+python3 tools/aurora-rs.py new MyGame
+python3 tools/aurora-rs.py build MyGame --aurora PATH-TO-AuroraOS
+```
+
+Its README covers the crate, its examples and how it is built.
+[Speed Test](https://github.com/Belligerently/SpeedTest), a download,
+upload and ping test, is an app written with it.
 
 ## How it works
 
