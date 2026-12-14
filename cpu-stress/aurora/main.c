@@ -30,6 +30,7 @@ static int clock_changed;
 static uint32_t clock_before;
 static char clock_note[64];
 static int job_l2;
+static uint64_t job_overhead;
 
 /* The core acknowledges a command when it has finished it. */
 static int core_idle(void) {
@@ -82,7 +83,9 @@ uint64_t plat_work_wait(void) {
     }
   t = sys_micros() - job_t0;
   job_posted = 0;
-  return job->ran ? (t ? t : 1u) : 0;
+  if (!job->ran)
+    return 0;
+  return t > job_overhead ? t - job_overhead : 1u;
 }
 
 /* The ARM11 is AuroraOS's: no other core of it is free for the stress. */
@@ -176,11 +179,21 @@ static void clock_fast(void) {
   }
 }
 
-/* The core says what its last job ran behind, so one that does nothing asks.
- * After the clock switch, since the L2 comes with 804 MHz. */
-static void caches_probe(void) {
-  plat_work_start(W_CLOCK, 0);
-  plat_work_wait();
+/* Jobs that do nothing, after the clock switch (the L2 comes with 804 MHz).
+ * The shortest is what the core takes to start and end any job, its maps and
+ * caches swapped and flushed; it comes off every job's time, so the results
+ * are the workloads' own, as Horizon's are. And the core says what its last
+ * job ran behind. */
+static void jobs_probe(void) {
+  uint64_t best = 0;
+  for (int i = 0; i < 8; i++) {
+    uint64_t t;
+    plat_work_start(W_CLOCK, 0);
+    t = plat_work_wait();
+    if (t && (!best || t < best))
+      best = t;
+  }
+  job_overhead = best;
   os_cache_sync();
   job_l2 = ctrl->version >= AUDIO_RUN11_L2_VERSION &&
            (ctrl->run11_flags & AUDIO_FLAG_L2);
@@ -202,11 +215,10 @@ static void refuse(const char *why) {
 }
 
 int main(void) {
-  static char system[96];
+  static char system[96], cpu[192];
   static PlatInfo pi = {
       .title = "AuroraOS",
-      .cpu = "ARM11 MPCore, core 0, VFPv2: AuroraOS's core runs the "
-             "workloads as jobs, with its caches on; the ARM9 draws",
+      .cpu = cpu,
       .cpu_short = "ARM11 MPCore core 0",
       .build = JOB11_BUILD,
       .result_path = "/Aurora/stress.txt",
@@ -231,7 +243,12 @@ int main(void) {
   os_cache_sync();
   atexit(leave);
   clock_fast();
-  caches_probe();
+  jobs_probe();
+  snprintf(cpu, sizeof(cpu),
+           "ARM11 MPCore, core 0, VFPv2: AuroraOS's core runs the workloads "
+           "as jobs, with its caches on; the ARM9 draws, and times each job "
+           "less the %u us an empty one takes",
+           (unsigned)job_overhead);
 
   snprintf(system, sizeof(system),
            "AuroraOS (ARM11 core %u), native C app (C SDK %s)",

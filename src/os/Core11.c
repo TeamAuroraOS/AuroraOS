@@ -255,6 +255,7 @@ void audio11_main(void) {
   ct->socinfo = *(volatile uint32_t *)0x10140FFC; /* CFG11_SOCINFO */
   ptimer_state = ptimer_counts() ? 1 : -1;
   timebase_start(ct);
+  run11_init();
   /* mmu11_init reads the clock div through l2_start, so after the timebase. */
   mmu11_init();
   video11_init();

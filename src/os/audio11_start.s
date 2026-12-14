@@ -23,10 +23,9 @@ _audio11_start:
     b       .Lhang
 .pool
 
-/* mmu11_stop(r0 = 0 no L2 is on, 1 it goes off too, 2 it stays on): everything
- * cached reaches memory, then the MMU and caches go off. Nothing here touches
- * data memory, since a dirty line made after the clean would be lost. Fetches
- * and literals only read. */
+/* mmu11_stop(r0 = L2 on): everything cached reaches memory, then the MMU and
+ * caches go off. Nothing here touches data memory, since a dirty line made after
+ * the clean would be lost. Fetches and literals only read. */
 .global mmu11_stop
 .type mmu11_stop, %function
 mmu11_stop:
@@ -61,9 +60,9 @@ mmu11_stop:
     bic   r2, r2, r3
     mcr   p15, 0, r2, c1, c0, 0
     mcr   p15, 0, r1, c7, c5, 4   @ ISB
-    cmp   r0, #1
-    ldreq r2, =0x17E10100         @ L2C control
-    streq r1, [r2]
+    cmp   r0, #0
+    ldrne r2, =0x17E10100         @ L2C control
+    strne r1, [r2]
     mcr   p15, 0, r1, c7, c7, 0   @ invalidate I and D
     mcr   p15, 0, r1, c7, c5, 6   @ branch predictor
     mcr   p15, 0, r1, c8, c7, 0   @ TLB

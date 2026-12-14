@@ -24,9 +24,10 @@
 #define FPEXC_EN  (1u << 30)
 
 static uint32_t tt[4096] __attribute__((aligned(16384)));
-static int tt_ready;
 
-static void tt_build(void) {
+/* Before the core's caches come on, so the table is in memory: the MMU reads
+ * it from there, not through the caches. */
+void run11_init(void) {
   for (uint32_t mb = 0; mb < 4096u; mb++)
     tt[mb] = (mb << 20) | TT_SECTION | TT_AP_RW |
              (mb >= FCRAM_FIRST_MB && mb < FCRAM_END_MB ? TT_NORMAL : 0u);
@@ -51,10 +52,6 @@ void run11(AudioCtrl *ct, uint32_t entry, uint32_t arg) {
   if (entry < (FCRAM_FIRST_MB << 20) || entry >= (FCRAM_END_MB << 20) ||
       (entry & 3u))
     return;
-  if (!tt_ready) {
-    tt_build();
-    tt_ready = 1;
-  }
   vfp_enable();
   mmu11_run(tt, entry, arg);
 }

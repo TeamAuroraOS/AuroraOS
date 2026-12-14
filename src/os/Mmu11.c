@@ -39,13 +39,9 @@
 #define L2C_INT_CLR  0x17E10220u
 #define L2C_SYNC     0x17E10730u
 #define L2C_INV_WAY  0x17E1077Cu
+#define L2C_CLEAN_INV_WAY 0x17E107FCu
 #define L2C_ALL_WAYS 0xFFFFu
 #define L2C_POLLS    4000000u
-
-/* What mmu11_stop does about the L2. */
-#define L2_NONE  0u
-#define L2_OFF   1u /* cleaned, invalidated and turned off */
-#define L2_FLUSH 2u /* cleaned and invalidated; it stays on */
 
 /* In audio11_start.s, since nothing may touch memory between its steps. */
 void mmu11_stop(uint32_t l2);
@@ -105,12 +101,22 @@ static void l2_start(void) {
   l2_on = 1;
 }
 
-/* `shared`: other cores are running jobs behind the L2, which is then neither
- * started nor stopped under them, only flushed. */
-static void map_on(const uint32_t *table, int shared) {
+/* Everything in the L2 reaches memory and leaves the cache, which stays on:
+ * the controller does this with the cache in use, by this core or the others. */
+static void l2_flush(void) {
+  if (!l2_on)
+    return;
+  MMIO32(L2C_CLEAN_INV_WAY) = L2C_ALL_WAYS;
+  if (!l2_wait(L2C_CLEAN_INV_WAY, L2C_ALL_WAYS))
+    return;
+  MMIO32(L2C_SYNC) = 0;
+  l2_wait(L2C_SYNC, 1u);
+}
+
+static void map_on(const uint32_t *table, int l2) {
   uint32_t actlr, sctlr;
   mmu11_flush_all();
-  if (allowed && !l2_on && !shared)
+  if (l2)
     l2_start();
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 1" : "=r"(actlr));
   __asm__ volatile("mcr p15, 0, %0, c1, c0, 1" ::"r"(actlr | ACTLR_PREDICT));
@@ -124,19 +130,18 @@ static void map_on(const uint32_t *table, int shared) {
   isb();
 }
 
-static void map_off(int shared) {
-  uint32_t l2 = !l2_on ? L2_NONE : shared ? L2_FLUSH : L2_OFF;
+static void map_off(void) {
   /* Cached copies of these two are about to be left behind. */
+  int was_l2 = l2_on;
   mapped = 0;
-  if (l2 == L2_OFF)
-    l2_on = 0;
-  mmu11_stop(l2);
+  l2_on = 0;
+  mmu11_stop((uint32_t)was_l2);
 }
 
 void mmu11_on(void) {
   if (!allowed || mapped)
     return;
-  map_on(tt, 0);
+  map_on(tt, 1);
   mapped = 1;
   publish();
 }
@@ -144,18 +149,32 @@ void mmu11_on(void) {
 void mmu11_off(void) {
   if (!mapped)
     return;
-  map_off(0);
+  map_off();
   publish();
+}
+
+/* Another table under caches that stay on. Both are flat and cache this image
+ * alike, so the code running here sees no change. */
+static void table_swap(const uint32_t *table) {
+  __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"((uint32_t)table));
+  isb();
+  mmu11_flush_all();
 }
 
 void mmu11_run(const uint32_t *table, uint32_t entry, uint32_t arg) {
   AudioCtrl *ct = (AudioCtrl *)AUDIO_CTRL_ADDR;
-  int was = mapped, shared = smp11_busy();
   uint32_t sctlr, ttbr0, ttbcr, dacr, flags = 0;
 
-  if (was) {
-    map_off(shared);
-    publish();
+  if (mapped) {
+    table_swap(table);
+    ((void (*)(uint32_t))entry)(arg);
+    /* The L1 into the L2, then the L2 into memory, where the ARM9 reads the
+     * results. Nothing of the call stays cached for the next one to find
+     * stale, or under the core's map, which does not cache that memory. */
+    table_swap(tt);
+    l2_flush();
+    ct->run11_flags = AUDIO_FLAG_CACHES | (l2_on ? AUDIO_FLAG_L2 : 0u);
+    return;
   }
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
   __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr0));
@@ -165,18 +184,17 @@ void mmu11_run(const uint32_t *table, uint32_t entry, uint32_t arg) {
   if (sctlr & SCTLR_M) {
     ((void (*)(uint32_t))entry)(arg);
   } else {
-    map_on(table, shared);
+    /* Jobs on the other cores are then running without the L2, and it is not
+     * started under them. */
+    map_on(table, allowed && !smp11_busy());
     flags = AUDIO_FLAG_CACHES | (l2_on ? AUDIO_FLAG_L2 : 0u);
     ((void (*)(uint32_t))entry)(arg);
-    /* Through the L1 and the L2, so the code's results are in memory. */
-    map_off(shared);
+    map_off();
     __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"(ttbr0));
     __asm__ volatile("mcr p15, 0, %0, c2, c0, 2" ::"r"(ttbcr));
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" ::"r"(dacr));
   }
   ct->run11_flags = flags;
-  if (was)
-    mmu11_on();
 }
 
 void mmu11_init(void) {

@@ -348,8 +348,8 @@ switching with a map on), the other cores' start, and parking.
 `mmu11_off()` does that through `mmu11_stop` in `audio11_start.s`, which cleans
 L1, then any L2, then turns everything off without touching data memory in
 between, since a dirty line made after the clean would be lost.
-`AUDIO_CMD_RUN11` puts an app's map in the core's place for a call, through the
-same two steps (`mmu11_run()`, below).
+`AUDIO_CMD_RUN11` puts an app's map in the core's place for a call, with the
+caches left on (`mmu11_run()`, below).
 
 **The L2 cache.** On a retail New 3DS at 804 MHz `mmu11_on()` also starts the
 2 MB L2C-310 at `0x17E10000`, after invalidating every way. Horizon's kernel is
@@ -434,41 +434,49 @@ Horizon gives an app, and takes it away again before the ack:
 - **The MMU, with a flat map**: every 1 MB section at its own address,
   strongly ordered, except FCRAM's first 128 MB (on every model), which is
   normal write-back, write-allocate memory, not shared. The table (16 KB, in
-  the core's `.bss`) is built the first time. Domain 0 is a manager domain,
-  so nothing is permission-checked.
+  the core's `.bss`) is built as the core starts, before its caches come on
+  (`run11_init()`), because the MMU reads it from memory and not through
+  them. Domain 0 is a manager domain, so nothing is permission-checked.
 - **The L1 caches and branch prediction** (SCTLR `M`, `C`, `I`, `Z`, and `XP`
   for the ARMv6 descriptor format). The core's own map (Mmu11.c, from core
   124) makes way for it.
 - **The L2 cache**, from core 162, wherever the core itself runs with it: a
   retail New 3DS at 804 MHz, with SELECT not held at boot. `AudioCtrl.run11_flags`
   says what the last call ran behind (`AUDIO_FLAG_CACHES`, `AUDIO_FLAG_L2`), and
-  `AUDIO_RUN11_L2_VERSION` is 162.
+  `AUDIO_RUN11_L2_VERSION` is 162. It worked on a New 3DS (2026-12-14).
 - **The VFP**: CPACR gives cp10 and cp11 to every mode and FPEXC.EN is set.
   It stays enabled afterwards; the core's own code never uses it. The code
   run should put the VFP in RunFast mode (flush-to-zero, default NaN), since
   there is no support code for the cases that would otherwise trap.
 
-`mmu11_run()` in `Mmu11.c` makes the swap, with the two steps the core's own
-map uses. The core's map goes off through `mmu11_stop`. The app's table goes on
-as `mmu11_on()` puts the core's on: every cache and the TLB invalidated, every
-way of the L2 invalidated, then the L2, the MMU and the L1 caches. After the
-call `mmu11_stop` runs again: the L1 is cleaned into the L2, the L2 cleaned
-into memory and synced, and then everything goes off and is invalidated. So the
-code's results are in memory before the ack, where the ARM9 reads them, and
-nothing of one job stays in a cache for the next to find stale. TTBR0, TTBCR and
-DACR go back to what they were, and the core's map comes back if it was on (it
-is off while a Wi-Fi connection is held, and then stays off).
+`mmu11_run()` in `Mmu11.c` makes the swap, and from core 163 the caches stay
+on through it. Both tables are flat and map the core's image the same way, so
+the code doing the swap sees no change: it writes the app's table to TTBR0 and
+flushes the L1 caches, the branch predictor and the TLB, and after the call
+does the same with the core's own table. Then the L2 is cleaned and
+invalidated by way and synced, once, while it stays on. The L1 flush put the
+call's dirty lines in the L2, and this puts them in memory. So the code's
+results are in memory before the ack, where the ARM9 reads them, and nothing of
+one job stays in a cache for the next to find stale, or under the core's own
+map, which does not cache that memory.
 
-Up to core 161 the call had its own set-up and teardown, which knew nothing of
-the L2: the core's map took the L2 off with it, nothing started it again for
-the job, and the teardown cleaned only the L1.
+Nothing is started or stopped, so other cores' jobs (`AUDIO_CMD_SMP`) keep the
+L2 they run behind; the controller does the flush in the background with the
+cache in use. No app runs both at once, so that has not been tried.
 
-While other cores run jobs (`AUDIO_CMD_SMP`) the L2 is theirs as well. It is
-then neither started nor stopped, only cleaned and invalidated at both ends of
-the call, which the controller does in the background with the cache in use.
-Their data stays, and the code's results still reach memory. Up to core 161 a
-call at such a moment turned the L2 off under them. No app does both, so this
-path has not run anywhere.
+With the core's map off (a Wi-Fi connection is held, or SELECT was held at
+boot) the call gets its caches as `mmu11_on()` gives the core its own, with the
+L2 unless SELECT was held or other cores run jobs, and `mmu11_stop` takes them
+away again: the L1 cleaned into the L2, the L2 into memory, everything off.
+TTBR0, TTBCR and DACR then go back to what they were.
+
+Core 162 ran every call that second way, turning the core's own map off first
+and on again afterwards: the MMU off and on twice and four passes over the
+whole L2, about 1.3 ms a call on a New 3DS, where the CPU stress test's 5 ms
+clock check read 583 MHz for it (2026-12-14). Up to core 161 the call had its
+own set-up and teardown, which knew nothing of the L2: the core's map took the
+L2 off with it, nothing started it again for the job, and the teardown cleaned
+only the L1; a call while other cores ran jobs turned the L2 off under them.
 
 If the MMU was already on (someone else's map),
 the code just runs as things are. Interrupts stay masked throughout, and
@@ -476,8 +484,8 @@ while the code runs the core does nothing else: no presents, no touch, no
 new sound. An exception in the code hangs the core (its vectors are not
 installed). The CPU stress test (`cpu-stress/`) is the user: it runs its
 workloads this way to measure the ARM11 as Horizon apps get it, and did so
-on a New 3DS at 804 MHz (2026-10-08, core 116, L2 off). Core 162's L2 for the
-job was built on 2026-12-14 and has not run on a console.
+on a New 3DS at 804 MHz (2026-10-08, core 116, L2 off; 2026-12-14, core 162,
+L2 on). Core 163's swap was built on 2026-12-14 and has not run on a console.
 
 `AUDIO_CMD_N3DS` takes mode 0 from core 116 too, to go back to 268 MHz; it
 leaves the L2 controller's power and the GPU's New 3DS bits as they are.
@@ -502,10 +510,14 @@ live in the core too:
   whose runtime set `app_caps`, and it closes the menu as soon as
   `app_active` drops (an older app left by HOME meanwhile), so the restarting
   OS's probe is answered. See [`home.md`](home.md), "The system menu".
+- **Core 163** (2026-12-14): an `AUDIO_CMD_RUN11` call swaps the two page
+  tables with the caches on and flushes the L2 once afterwards, where core
+  162 turned everything off and on around it; see "Running an app's code on
+  the ARM11". `Run11.c`'s table is built at start (`run11_init()`). Not yet
+  on a console.
 - **Core 162** (2026-12-14): an `AUDIO_CMD_RUN11` job runs behind the New
-  3DS's L2 cache, and its results go through it into memory; see "Running an
-  app's code on the ARM11". `mmu11_stop` takes a third value, an L2 that is
-  flushed and stays on, and `AudioCtrl` gains `run11_flags`.
+  3DS's L2 cache, and its results go through it into memory. `AudioCtrl`
+  gains `run11_flags`. Worked on a New 3DS the same day.
 - **Core 161** (2026-12-09): head tracking moved the barrier twice as far as
   the head. QTM's `x` runs -0.5..0.5 across the picture, not -1..1 (read again
   from its position function), so `ft_position_256()` now gives half the

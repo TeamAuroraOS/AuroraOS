@@ -47,7 +47,8 @@ void mmu11_off(void);
 void mmu11_flush_all(void);
 /* Calls `entry(arg)` with `table` in place of the core's own map, behind the
  * L1 caches and the L2 the core runs with, and leaves what it wrote in memory.
- * An L2 that other cores' jobs are using is flushed around the call and never
+ * `table` is flat and maps the core's image as the core's own map does, so the
+ * two are swapped with the caches on; the L2 is only flushed afterwards, never
  * stopped. AudioCtrl.run11_flags says what the call had. */
 void mmu11_run(const uint32_t *table, uint32_t entry, uint32_t arg);
 
@@ -176,6 +177,7 @@ void core11_clock_restart(AudioCtrl *ct);
 /* AUDIO_CMD_RUN11: calls `entry` (FCRAM, ARM code) with `arg`, with the MMU,
  * the L1 caches, any L2, branch prediction and the VFP on until it returns. */
 void run11(AudioCtrl *ct, uint32_t entry, uint32_t arg);
+void run11_init(void);
 
 /* AUDIO_CMD_CAM: 3DS camera driver (Cam11.c). */
 void cam11_command(uint32_t op, uint32_t arg1);

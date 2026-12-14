@@ -43,7 +43,11 @@ Wi-Fi). So that both versions measure the same thing:
 
 What still differs, and shows in the report: Horizon's kernel can interrupt
 the app's thread (other threads, interrupts), while an AuroraOS job runs with
-interrupts off; and during the stress the Horizon version also runs workers
+interrupts off. An AuroraOS job also has to be started and ended by the core,
+which swaps its page tables and flushes the caches; the app times a few empty
+jobs at start and takes the shortest off every job's time, so the figures are
+the workloads' own, and the report's `CPU tested:` line says how much that was.
+And during the stress the Horizon version also runs workers
 on the other cores Horizon lets an app use (core 1 at 80%, core 2 on a New
 3DS), which AuroraOS has none of (its ARM11 core 0 is the only one running).
 Compare the one-core results and "This core"; "All cores" is the whole CPU an
@@ -148,10 +152,32 @@ suspended spoils that second.
 
 ## Status
 
-Both were rebuilt on 2026-12-14 for core 162, which runs a job with the L2
-cache on, and the Horizon version now starts with it on as well. That has not
-run on a console yet, and the figures below are from before it, with the L2
-off on both.
+Core 162 runs a job with the L2 cache on, and the AuroraOS version ran that
+way on a New 3DS on 2026-12-14 (804 MHz, a 60 s stress; the report said
+`L2 cache on`). ARM11 core 0, against the same console's AuroraOS run of
+2026-10-08 with the L2 off:
+
+| | L2 off (core 116) | L2 on (core 162) |
+|---|---|---|
+| Clock | 800.4 MHz | 796.6 MHz |
+| Integer | 39.0 M iterations/s | 38.8 M iterations/s |
+| Float | 117.6 MFLOPS | 117.1 MFLOPS |
+| Memory read / write / copy | 157.5 / 254.6 / 107.1 MB/s | 206.5 / 568.8 / 118.3 MB/s |
+| Stress, core 0 | 761.8 rounds/s | 1175.5 rounds/s |
+
+The Horizon version has not been run with the L2 on since (it now starts that
+way), so there is no like-for-like Horizon column yet; its L2-off figures are
+in the table further down.
+
+That run also showed what core 162 spent around each job: about 1.3 ms,
+turning the caches off and on and passing over the whole L2 four times. It is
+why the clock reads 0.5% low above, and why the per-second clock check, a 5 ms
+job, read 581 to 587 MHz ("Clock under load") with the CPU at 797. Core 163
+leaves the caches on and flushes the L2 once, and the app now takes an empty
+job's time off each job. Both were built on 2026-12-14 and have not run on a
+console.
+
+The first runs, before any of that:
 
 Built for both (2026-10-08, devkitARM gcc 16.1), with the workload code
 checked identical between them. Both ran to the end on a New 3DS on
