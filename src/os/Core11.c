@@ -251,6 +251,7 @@ void audio11_main(void) {
   ct->version = AUDIO_CORE_VERSION;
   ct->diag0 = ct->diag1 = ct->diag2 = ct->diag3 = 0;
   ct->diag4 = ct->diag5 = ct->diag6 = ct->diag7 = 0;
+  ct->run11_flags = 0;
   ct->socinfo = *(volatile uint32_t *)0x10140FFC; /* CFG11_SOCINFO */
   ptimer_state = ptimer_counts() ? 1 : -1;
   timebase_start(ct);

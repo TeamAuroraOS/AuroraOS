@@ -2,8 +2,8 @@
 // libctru: the shared test (../../common) on the ARM11, the CPU Horizon runs
 // apps on. The workloads run on core 0, the app's thread; the stress also runs
 // on every other core the app is given. On a New 3DS it switches to 804 MHz
-// with the L2 cache off, as the AuroraOS version runs; X on the start screen
-// turns the L2 cache on, or goes to 268 MHz. Results:
+// with the L2 cache on, as the AuroraOS version runs from core 162; X on the
+// start screen goes to 268 MHz, or to 804 MHz with the L2 cache off. Results:
 // SD:/Aurora/nintendo_stress.txt.
 #include <3ds.h>
 
@@ -21,7 +21,7 @@
 enum { MODE_804, MODE_804_L2, MODE_268, MODES };
 
 static bool g_n3ds, g_mcu, g_ptm, g_sysm;
-static int g_mode = MODE_804;
+static int g_mode = MODE_804_L2;
 static Thread g_threads[MAX_THREADS];
 static WorkCtx g_ctx;
 static uint64_t g_work_ticks;

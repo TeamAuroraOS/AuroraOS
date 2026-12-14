@@ -28,15 +28,18 @@ Wi-Fi). So that both versions measure the same thing:
   -mfloat-abi=hard -O2`, loops kept as loops, no unaligned accesses); the two
   builds' `work_run` come out instruction for instruction the same. The VFP
   runs in RunFast mode (flush-to-zero, default NaN) on both.
-* **The same memory system.** AuroraOS's ARM11 normally runs with no caches
-  at all; for a job the core turns on the MMU with FCRAM cached, the L1
-  caches, branch prediction and the VFP, as Horizon has them, and puts its own
-  state back afterwards.
-* **The same clock.** On a New 3DS both switch the ARM11 to 804 MHz at start
-  and back to 268 MHz at the end, with the 2 MB L2 cache off (AuroraOS does
-  not drive the L2 controller). The Horizon version's X button on the start
-  screen also offers 804 MHz with the L2 cache on, and 268 MHz, for extra
-  data points.
+* **The same memory system.** AuroraOS's core caches only its own image; for
+  a job it turns on the MMU with FCRAM cached, the L1 caches, branch
+  prediction and the VFP, as Horizon has them, and puts its own state back
+  afterwards.
+* **The same clock and L2 cache.** On a New 3DS both switch the ARM11 to
+  804 MHz at start and back to 268 MHz at the end, with the 2 MB L2 cache on.
+  AuroraOS gives a job the L2 from core 162; on an older core, or with SELECT
+  held at boot, the job runs without it, and the report's `Settings:` line
+  says which it had (the app asks the core with a job that does nothing). The
+  Horizon version's X button on the start screen also offers 268 MHz, and
+  804 MHz with the L2 cache off, which is what to pick to compare with an
+  AuroraOS run that had none.
 
 What still differs, and shows in the report: Horizon's kernel can interrupt
 the app's thread (other threads, interrupts), while an AuroraOS job runs with
@@ -137,13 +140,18 @@ suspended spoils that second.
 | `common/work.c`, `work.h` | the workloads: no C library, no state but the `WorkCtx` passed in |
 | `common/stress.c`, `stress.h` | the phases, the job sizing and timing, samples, both screens and the report; what each platform supplies |
 | `common/draw.c`, `draw.h`, `font8x8.h` | rectangles, lines and 8x8 text in the framebuffer layout both systems share |
-| `aurora/main.c` | the AuroraOS platform: posts the jobs and the 804 MHz switch to the core, the SDK for the rest |
+| `aurora/main.c` | the AuroraOS platform: posts the jobs and the 804 MHz switch to the core, asks it whether a job has the L2, the SDK for the rest |
 | `aurora/arm11/job.c`, `job11.h`, `job11.ld` | the ARM11 job: its entry, the block it shares with the app, its link at `0x25100000` |
 | `aurora/build.py`, `CPUStress.icon` | the build, and the Home Menu icon |
 | `horizon/source/main.c` | the Horizon platform: libctru, the 804 MHz and L2 settings through `ptm:sysm`, threads on the other cores |
 | `horizon/Makefile`, `icon.png` | devkitPro's 3DS application template, pointed at `../common` |
 
 ## Status
+
+Both were rebuilt on 2026-12-14 for core 162, which runs a job with the L2
+cache on, and the Horizon version now starts with it on as well. That has not
+run on a console yet, and the figures below are from before it, with the L2
+off on both.
 
 Built for both (2026-10-08, devkitARM gcc 16.1), with the workload code
 checked identical between them. Both ran to the end on a New 3DS on

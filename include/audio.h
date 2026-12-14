@@ -14,7 +14,7 @@
 
 /* audio_boot() replaces a running core whose version differs, so bump this on
  * any core change. */
-#define AUDIO_CORE_VERSION 161
+#define AUDIO_CORE_VERSION 162
 
 /* The first core that understands AUDIO_CMD_PARK. An older one can only be
  * replaced by powering the console off. */
@@ -26,6 +26,10 @@
 /* The first core that runs AUDIO_CMD_RUN11, and takes AUDIO_CMD_N3DS mode 0
  * (back to 268 MHz). */
 #define AUDIO_RUN11_VERSION 116
+
+/* The first core whose AUDIO_CMD_RUN11 code runs behind the New 3DS's L2 cache
+ * as well, and that reports it in AudioCtrl.run11_flags. */
+#define AUDIO_RUN11_L2_VERSION 162
 
 /* AUDIO_CMD_PARK copies the mailbox wait here and runs it, clear of the core
  * image so the ARM9 can load a new core over the old one. */
@@ -61,7 +65,8 @@ enum {
   AUDIO_CMD_WIFI_NET = 12,   /* arg0 = WIFI_NETOP_*, on the joined network; */
                              /* in and out through WifiNetIo (wifi.h) */
   AUDIO_CMD_RUN11 = 13,      /* arg0 = ARM11 code in FCRAM, called with arg1, */
-                             /* caches and VFP on meanwhile (Run11.c) */
+                             /* caches and VFP on meanwhile (Run11.c); */
+                             /* run11_flags says which caches */
   AUDIO_CMD_BRIGHTNESS = 14, /* arg0 = brightness level 0..4; the LCD */
                              /* readbacks come back in diag4..7 */
   AUDIO_CMD_SMP = 15,        /* arg0 = SMP_OP_*, arg1 its operand (smp.h) */
@@ -114,6 +119,9 @@ typedef struct {
   volatile uint32_t core_flags;
   /* The CPU clock over 268 MHz: 1, 2 (536 MHz) or 3 (804 MHz). */
   volatile uint32_t clock_div;
+  /* AUDIO_FLAG_*: what the last AUDIO_CMD_RUN11 call ran behind; 0 before the
+   * first. From AUDIO_RUN11_L2_VERSION. */
+  volatile uint32_t run11_flags;
 } AudioCtrl;
 
 #define AUDIO_FLAG_CACHES (1u << 0) /* MMU and L1 caches on for its image */

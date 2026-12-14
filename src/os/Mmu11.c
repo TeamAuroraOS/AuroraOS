@@ -42,6 +42,11 @@
 #define L2C_ALL_WAYS 0xFFFFu
 #define L2C_POLLS    4000000u
 
+/* What mmu11_stop does about the L2. */
+#define L2_NONE  0u
+#define L2_OFF   1u /* cleaned, invalidated and turned off */
+#define L2_FLUSH 2u /* cleaned and invalidated; it stays on */
+
 /* In audio11_start.s, since nothing may touch memory between its steps. */
 void mmu11_stop(uint32_t l2);
 
@@ -100,22 +105,38 @@ static void l2_start(void) {
   l2_on = 1;
 }
 
-void mmu11_on(void) {
+/* `shared`: other cores are running jobs behind the L2, which is then neither
+ * started nor stopped under them, only flushed. */
+static void map_on(const uint32_t *table, int shared) {
   uint32_t actlr, sctlr;
-  if (!allowed || mapped)
-    return;
   mmu11_flush_all();
-  l2_start();
+  if (allowed && !l2_on && !shared)
+    l2_start();
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 1" : "=r"(actlr));
   __asm__ volatile("mcr p15, 0, %0, c1, c0, 1" ::"r"(actlr | ACTLR_PREDICT));
   __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" ::"r"(0xFFFFFFFFu));
   __asm__ volatile("mcr p15, 0, %0, c2, c0, 2" ::"r"(0));
-  __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"((uint32_t)tt));
+  __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"((uint32_t)table));
   isb();
   __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
   __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" ::"r"(
       sctlr | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_Z | SCTLR_XP));
   isb();
+}
+
+static void map_off(int shared) {
+  uint32_t l2 = !l2_on ? L2_NONE : shared ? L2_FLUSH : L2_OFF;
+  /* Cached copies of these two are about to be left behind. */
+  mapped = 0;
+  if (l2 == L2_OFF)
+    l2_on = 0;
+  mmu11_stop(l2);
+}
+
+void mmu11_on(void) {
+  if (!allowed || mapped)
+    return;
+  map_on(tt, 0);
   mapped = 1;
   publish();
 }
@@ -123,12 +144,39 @@ void mmu11_on(void) {
 void mmu11_off(void) {
   if (!mapped)
     return;
-  /* Cached copies of these two are about to be left behind. */
-  int was_l2 = l2_on;
-  mapped = 0;
-  l2_on = 0;
-  mmu11_stop((uint32_t)was_l2);
+  map_off(0);
   publish();
+}
+
+void mmu11_run(const uint32_t *table, uint32_t entry, uint32_t arg) {
+  AudioCtrl *ct = (AudioCtrl *)AUDIO_CTRL_ADDR;
+  int was = mapped, shared = smp11_busy();
+  uint32_t sctlr, ttbr0, ttbcr, dacr, flags = 0;
+
+  if (was) {
+    map_off(shared);
+    publish();
+  }
+  __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
+  __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr0));
+  __asm__ volatile("mrc p15, 0, %0, c2, c0, 2" : "=r"(ttbcr));
+  __asm__ volatile("mrc p15, 0, %0, c3, c0, 0" : "=r"(dacr));
+  /* Someone else's map: leave it, and run as things are. */
+  if (sctlr & SCTLR_M) {
+    ((void (*)(uint32_t))entry)(arg);
+  } else {
+    map_on(table, shared);
+    flags = AUDIO_FLAG_CACHES | (l2_on ? AUDIO_FLAG_L2 : 0u);
+    ((void (*)(uint32_t))entry)(arg);
+    /* Through the L1 and the L2, so the code's results are in memory. */
+    map_off(shared);
+    __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"(ttbr0));
+    __asm__ volatile("mcr p15, 0, %0, c2, c0, 2" ::"r"(ttbcr));
+    __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" ::"r"(dacr));
+  }
+  ct->run11_flags = flags;
+  if (was)
+    mmu11_on();
 }
 
 void mmu11_init(void) {

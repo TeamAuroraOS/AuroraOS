@@ -2,8 +2,9 @@
 // Horizon runs apps on, as jobs AuroraOS's core runs for this app
 // (AUDIO_CMD_RUN11, core 116 and later): core 0, with the L1 caches and the
 // VFP on while a job runs. On a New 3DS the ARM11 is switched to 804 MHz for
-// the test and back afterwards. The ARM9 draws the screens and reads the
-// battery meanwhile. Build with build.py. Results: SD:/Aurora/stress.txt.
+// the test and back afterwards, and from core 162 a job has the L2 cache too.
+// The ARM9 draws the screens and reads the battery meanwhile. Build with
+// build.py. Results: SD:/Aurora/stress.txt.
 #include <aurora_app.h>
 
 #include <stdio.h>
@@ -27,7 +28,8 @@ static uint64_t job_t0;
 static int job_posted;
 static int clock_changed;
 static uint32_t clock_before;
-static char clock_note[96];
+static char clock_note[64];
+static int job_l2;
 
 /* The core acknowledges a command when it has finished it. */
 static int core_idle(void) {
@@ -142,7 +144,8 @@ void plat_date(char *out, int size) {
 }
 
 void plat_notes(char *out, int size) {
-  snprintf(out, (size_t)size, "%s", clock_note);
+  snprintf(out, (size_t)size, "%s, L2 cache %s", clock_note,
+           job_l2 ? "on" : "off");
 }
 
 const char *plat_option(void) { return 0; }
@@ -152,25 +155,35 @@ void plat_option_toggle(void) {}
 static void clock_fast(void) {
   uint32_t status;
   if (!sys_is_new3ds()) {
-    snprintf(clock_note, sizeof(clock_note), "Old 3DS: 268 MHz, L2 cache off");
+    snprintf(clock_note, sizeof(clock_note), "Old 3DS: 268 MHz");
     return;
   }
   ctrl->n3ds_status = AUDIO_N3DS_PENDING;
   if (!core_post(AUDIO_CMD_N3DS, CLKCNT_MODE_804, 0) || !core_wait(3000)) {
-    snprintf(clock_note, sizeof(clock_note), "804 MHz: no answer, L2 off");
+    snprintf(clock_note, sizeof(clock_note), "804 MHz: no answer");
     return;
   }
   status = ctrl->n3ds_status;
   clock_before = (ctrl->n3ds_before >> 16) & 7u;
   if (status == AUDIO_N3DS_APPLIED) {
     clock_changed = 1;
-    snprintf(clock_note, sizeof(clock_note), "804 MHz, L2 cache off");
+    snprintf(clock_note, sizeof(clock_note), "804 MHz");
   } else if (status == AUDIO_N3DS_ALREADY) {
-    snprintf(clock_note, sizeof(clock_note), "804 MHz (already), L2 off");
+    snprintf(clock_note, sizeof(clock_note), "804 MHz (already)");
   } else {
-    snprintf(clock_note, sizeof(clock_note), "804 MHz refused (%u), L2 off",
+    snprintf(clock_note, sizeof(clock_note), "804 MHz refused (%u)",
              (unsigned)status);
   }
+}
+
+/* The core says what its last job ran behind, so one that does nothing asks.
+ * After the clock switch, since the L2 comes with 804 MHz. */
+static void caches_probe(void) {
+  plat_work_start(W_CLOCK, 0);
+  plat_work_wait();
+  os_cache_sync();
+  job_l2 = ctrl->version >= AUDIO_RUN11_L2_VERSION &&
+           (ctrl->run11_flags & AUDIO_FLAG_L2);
 }
 
 /* Also on HOME: a job the core is still running finishes first, then the
@@ -193,8 +206,7 @@ int main(void) {
   static PlatInfo pi = {
       .title = "AuroraOS",
       .cpu = "ARM11 MPCore, core 0, VFPv2: AuroraOS's core runs the "
-             "workloads as jobs, with the L1 caches on (L2 off); the ARM9 "
-             "draws",
+             "workloads as jobs, with its caches on; the ARM9 draws",
       .cpu_short = "ARM11 MPCore core 0",
       .build = JOB11_BUILD,
       .result_path = "/Aurora/stress.txt",
@@ -219,6 +231,7 @@ int main(void) {
   os_cache_sync();
   atexit(leave);
   clock_fast();
+  caches_probe();
 
   snprintf(system, sizeof(system),
            "AuroraOS (ARM11 core %u), native C app (C SDK %s)",

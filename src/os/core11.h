@@ -45,6 +45,11 @@ void mmu11_init(void);
 void mmu11_on(void);
 void mmu11_off(void);
 void mmu11_flush_all(void);
+/* Calls `entry(arg)` with `table` in place of the core's own map, behind the
+ * L1 caches and the L2 the core runs with, and leaves what it wrote in memory.
+ * An L2 that other cores' jobs are using is flushed around the call and never
+ * stopped. AudioCtrl.run11_flags says what the call had. */
+void mmu11_run(const uint32_t *table, uint32_t entry, uint32_t arg);
 
 /* IO_COMMON_BASE = 0x10100000 on the ARM11 (libn3ds mem_map). */
 #define IO_BASE 0x10100000u
@@ -169,7 +174,7 @@ int smp11_busy(void);
 void core11_clock_restart(AudioCtrl *ct);
 
 /* AUDIO_CMD_RUN11: calls `entry` (FCRAM, ARM code) with `arg`, with the MMU,
- * the L1 caches, branch prediction and the VFP on until it returns. */
+ * the L1 caches, any L2, branch prediction and the VFP on until it returns. */
 void run11(AudioCtrl *ct, uint32_t entry, uint32_t arg);
 
 /* AUDIO_CMD_CAM: 3DS camera driver (Cam11.c). */
