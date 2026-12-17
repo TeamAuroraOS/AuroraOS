@@ -160,7 +160,7 @@ Aurora is licensed **GPL-3.0** (see `LICENSE`), with these exceptions:
 
 ### Credit
 
-Thanks to Octoblimp for the camera driver in [Android Eclair 3DS](https://github.com/Octoblimp/Android-Eclair-3DS). The license for the [Android Eclair 3DS](https://github.com/Octoblimp/Android-Eclair-3DS) project has been included [here](LICENSE-CAMDRIVER).
+Thanks to Octoblimp for the camera driver in [Android Eclair 3DS](https://github.com/Octoblimp/Android-Eclair-3DS). The license for the [Android Eclair 3DS](https://github.com/Octoblimp/Android-Eclair-3DS) project has been included [here](LICENSE.camera).
 
 ### AI Disclaimer:
 AI was used in the making of most documentation and some in-code comments. AI was used for the writing of arm assembly, Mainstream Corporate AI was not used. A local model was used on the PC of @DisLoPik.
