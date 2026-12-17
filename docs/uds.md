@@ -2,7 +2,15 @@
 
 ## Status
 
-**Not started as code (2026-12-17).** This document is the design and the
+**Stage 1 done on the PC (2026-12-17); no console code yet.** The pure codec
+(`include/uds.h`, `src/os/Uds.c`) builds and parses beacons, SecureData frames
+and EAPoL logon frames, and derives the data CCMP key and DLP checksum. Its
+host test (`sdk/tests/host/test_uds.c`, 8 scenarios, 73 checks) passes,
+cross-checked byte for byte against an independent Python implementation in
+`run.py` (MD5/SHA-1 from hashlib, a reference AES). The codec is not yet in the
+firmware Makefile or called by the driver; stages 2-6 below remain.
+
+This document is the design and the
 reverse-engineering record for giving AuroraOS the 3DS's own local wireless,
 the way Nintendo's NWM module does it, so Aurora apps can host and join local
 networks and exchange packets with each other and with real 3DS consoles.
@@ -170,7 +178,7 @@ and split across the EncryptedData0/1 tags (first tag up to 0xFA bytes).
   00 00 00 00 || sequence_number(u16 BE). AAD uses frame-control mask 0x8FC7.
 - **Data CCMP key** = AES-CTR encrypt of MD5(passphrase), with
   - key = AES keyslot **0x2D** normal key (hardware; the boot ROM sets keyX and
-    keyY, and the hardware derives the normal key — Aurora selects the slot and
+    keyY, and the hardware derives the normal key - Aurora selects the slot and
     runs the engine, as it does for 0x2C NCCH),
   - CTR = MD5 of
     `DataFrameCryptoCTR{ wlan_comm_id(u32 LE); network_id(u32 LE); host_mac[6];
@@ -239,12 +247,15 @@ management frames.
 
 ## Plan (staged, each stop reviewed and hardware-checked)
 
-1. **Protocol codec on the PC.** A shared `include/uds.h` with the structures
-   above and pure functions (no hardware) to build and parse beacons, the node
-   list with its MD5/SHA-1, the CCMP key derivation and a frame
-   encrypt/decrypt, plus the DLP checksum. Host tests under `sdk/tests/host`
-   cross-checked against vectors from the emulator source. This is fully
-   PC-verifiable and carries no console risk.
+1. **Protocol codec on the PC. [done 2026-12-17]** `include/uds.h` +
+   `src/os/Uds.c`: MD5, AES-CTR (over Crypto.c's AES-128), the NetworkInfo
+   image, beacon build/parse (node list with its MD5 and the NetworkInfo
+   SHA-1), the SecureData/LLC plaintext framing, the data CCMP-key derivation
+   (keyslot 0x2D key passed in for the test), EAPoL Start/Logoff build/parse,
+   the CCMP nonce/AAD helpers (for reading captures; the firmware does CCMP),
+   and the DLP checksum and seed. Host test `sdk/tests/host/test_uds.c`
+   (`py sdk/tests/host/run.py uds`) with vectors generated independently in
+   Python. Fully PC-verifiable, no console risk.
 2. **The beacon key.** Extend `tools/nwm_extract.py` and the on-console
    firmware copy to read the 16-byte beacon key from NWM; store it beside the
    blobs. Verify the extractor on the PC.
@@ -275,7 +286,7 @@ management frames.
   needs a core that keeps servicing the chip (beacon upkeep, accepting
   joiners), which is a bigger core change than the station path.
 - Keeping UDS and infrastructure Wi-Fi from interfering (one radio, one
-  firmware boot) — a session is one or the other at a time.
+  firmware boot) - a session is one or the other at a time.
 
 ## Sources
 

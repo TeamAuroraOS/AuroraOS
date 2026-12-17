@@ -36,12 +36,16 @@ SOURCES = [
     "src/os/WiFiTcp.c",
     "src/os/WiFiUdp.c",
     "src/os/Net11.c",
+    "src/os/Uds.c",
+    "src/os/Crypto.c",
     "src/ff.c",
     "src/ffunicode.c",
 ]
 # Sources only one test links, alone: the ARM11 core's own code shares names
-# with the app side (net_ping, for one), as two binaries may.
-ONLY = {"net11": ["Net11.c"], "tcp_listen": ["Net11.c"]}
+# with the app side (net_ping, for one), as two binaries may. The UDS codec
+# and its crypto are a self-contained pair, so the uds test links just them.
+ONLY = {"net11": ["Net11.c"], "tcp_listen": ["Net11.c"],
+        "uds": ["Uds.c", "Crypto.c"]}
 # The harness's own files: those standing in for the OS, and those standing
 # in for runtime files it does not build (with the runtime's headers).
 HARNESS = ["stubs.c", "core_model.c", "ramdisk.c"]
@@ -99,6 +103,281 @@ def devkitarm() -> Path:
     raise SystemExit("devkitARM not found (set DEVKITARM)")
 
 
+# --- A reference AES-128 and the UDS vectors, independent of the C under
+# test, so a match proves the codec against a second implementation. ---
+
+_SBOX = []
+_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36]
+
+
+def _aes_sbox():
+    if _SBOX:
+        return _SBOX
+    p = q = 1
+    sbox = [0] * 256
+    while True:
+        p = p ^ ((p << 1) & 0xFF) ^ (0x1B if p & 0x80 else 0)
+        q ^= q << 1
+        q ^= q << 2
+        q ^= q << 4
+        q &= 0xFF
+        if q & 0x80:
+            q ^= 0x09
+        q &= 0xFF
+        x = q ^ ((q << 1) | (q >> 7)) ^ ((q << 2) | (q >> 6)) ^ \
+            ((q << 3) | (q >> 5)) ^ ((q << 4) | (q >> 4))
+        sbox[p] = (x ^ 0x63) & 0xFF
+        if p == 1:
+            break
+    sbox[0] = 0x63
+    _SBOX.extend(sbox)
+    return _SBOX
+
+
+def _aes_expand(key):
+    sbox = _aes_sbox()
+    rk = [list(key[i * 4:i * 4 + 4]) for i in range(4)]
+    for i in range(4, 44):
+        t = list(rk[i - 1])
+        if i % 4 == 0:
+            t = t[1:] + t[:1]
+            t = [sbox[b] for b in t]
+            t[0] ^= _RCON[i // 4 - 1]
+        rk.append([rk[i - 4][j] ^ t[j] for j in range(4)])
+    return rk
+
+
+def _xtime(a):
+    return ((a << 1) ^ 0x1B) & 0xFF if a & 0x80 else (a << 1)
+
+
+def _aes_encrypt_block(rk, blk):
+    sbox = _aes_sbox()
+    s = [[blk[r + 4 * c] for c in range(4)] for r in range(4)]
+
+    def addrk(rnd):
+        for c in range(4):
+            for r in range(4):
+                s[r][c] ^= rk[rnd * 4 + c][r]
+    addrk(0)
+    for rnd in range(1, 11):
+        for r in range(4):
+            for c in range(4):
+                s[r][c] = sbox[s[r][c]]
+        for r in range(1, 4):
+            s[r] = s[r][r:] + s[r][:r]
+        if rnd != 10:
+            for c in range(4):
+                a = [s[r][c] for r in range(4)]
+                s[0][c] = _xtime(a[0]) ^ (_xtime(a[1]) ^ a[1]) ^ a[2] ^ a[3]
+                s[1][c] = a[0] ^ _xtime(a[1]) ^ (_xtime(a[2]) ^ a[2]) ^ a[3]
+                s[2][c] = a[0] ^ a[1] ^ _xtime(a[2]) ^ (_xtime(a[3]) ^ a[3])
+                s[3][c] = (_xtime(a[0]) ^ a[0]) ^ a[1] ^ a[2] ^ _xtime(a[3])
+                for r in range(4):
+                    s[r][c] &= 0xFF
+        addrk(rnd)
+    return bytes(s[r][c] for c in range(4) for r in range(4))
+
+
+def _aes_ctr(key, ctr, data):
+    rk = _aes_expand(key)
+    out = bytearray(len(data))
+    c = bytearray(ctr)
+    ks = b""
+    for i in range(len(data)):
+        if i % 16 == 0:
+            ks = _aes_encrypt_block(rk, bytes(c))
+            for j in range(15, -1, -1):
+                c[j] = (c[j] + 1) & 0xFF
+                if c[j]:
+                    break
+        out[i] = data[i] ^ ks[i % 16]
+    return bytes(out)
+
+
+def _md5(b):
+    import hashlib
+    return hashlib.md5(b).digest()
+
+
+def _sha1(b):
+    import hashlib
+    return hashlib.sha1(b).digest()
+
+
+def _beacon_ctr(mac, comm_id, nid, net_id):
+    import struct
+    return (bytes(mac) + struct.pack("<I", comm_id) + bytes([nid, 0]) +
+            struct.pack("<I", net_id))
+
+
+def _beacon_block(mac, comm_id, nid, net_id, nodes, key):
+    import struct
+    buf = bytearray(0x12)  # md5[16] + bitmask(0)
+    for fcs, uname, node_id in nodes:
+        rec = struct.pack(">Q", fcs)
+        for u in uname:
+            rec += struct.pack(">H", u)
+        rec += struct.pack(">H", node_id)
+        buf += rec
+    buf[0:16] = _md5(bytes(buf[0x10:]))
+    return _aes_ctr(key, _beacon_ctr(mac, comm_id, nid, net_id), bytes(buf))
+
+
+def _netinfo_img(mac, chan, comm_id, nid, attrs, net_id, total, mx, app):
+    import struct
+    img = bytearray(0x108)
+    img[0:6] = bytes(mac)
+    img[6] = chan
+    img[8] = 1
+    img[0x0C:0x0F] = bytes([0x00, 0x1F, 0x32])
+    img[0x0F] = 21
+    img[0x10:0x14] = struct.pack(">I", comm_id)
+    img[0x14] = nid
+    img[0x16:0x18] = struct.pack(">H", attrs)
+    img[0x18:0x1C] = struct.pack(">I", net_id)
+    img[0x1C] = total
+    img[0x1D] = mx
+    img[0x3F] = len(app)
+    img[0x40:0x40 + len(app)] = app
+    return bytes(img)
+
+
+def _beacon_build(mac, chan, comm_id, nid, attrs, net_id, total, mx, app,
+                  nodes, key):
+    img = _netinfo_img(mac, chan, comm_id, nid, attrs, net_id, total, mx, app)
+    out = bytearray()
+    # Dummy tag
+    out += bytes([221, 7, 0x00, 0x1F, 0x32, 20, 0x0A, 0x00, 0x00])
+    # NetworkInfo tag
+    ni_body = bytearray(img[0x0C:0x0C + 0x1F]) + bytes(0x14) + \
+        bytes([len(app)]) + app
+    ni_body[0x1F:0x1F + 0x14] = _sha1(bytes(ni_body))
+    out += bytes([221, len(ni_body)]) + bytes(ni_body)
+    # Encrypted tags
+    block = _beacon_block(mac, comm_id, nid, net_id, nodes, key)
+    p0 = min(0xFA, len(block))
+    out += bytes([221, 4 + p0, 0x00, 0x1F, 0x32, 24]) + block[:p0]
+    if len(block) > 0xFA:
+        p1 = len(block) - 0xFA
+        out += bytes([221, 4 + p1, 0x00, 0x1F, 0x32, 25]) + block[0xFA:]
+    return bytes(out)
+
+
+def _data_ctr(mac, comm_id, nid, net_id):
+    import struct
+    return _md5(struct.pack("<I", comm_id) + struct.pack("<I", net_id) +
+                bytes(mac) + struct.pack("<H", nid))
+
+
+def _ccmp_key(key2d, passwd, mac, comm_id, nid, net_id):
+    return _aes_ctr(key2d, _data_ctr(mac, comm_id, nid, net_id), _md5(passwd))
+
+
+def _dlp_checksum(pkt, seed):
+    h = 0
+    words = len(pkt) // 4
+    for i in range(words):
+        w = list(pkt[i * 4:i * 4 + 4])
+        if i == 2:
+            w = [0, 0, 0, 0]
+        h = (h + ((w[0] << 24) | (w[1] << 16) | (w[2] << 8) | w[3])) & 0xFFFFFFFF
+    rem = len(pkt) & 3
+    if rem:
+        w = list(pkt[len(pkt) - rem:]) + [0] * (4 - rem)
+        h = (h + ((w[0] << 24) | (w[1] << 16) | (w[2] << 8) | w[3])) & 0xFFFFFFFF
+    nex = ((seed >> 24) & 7) + 2
+    nsh = ((seed >> 16) & 15) + 4
+    aes_swap = (((seed & 0xFF) << 24) | (((seed >> 8) & 0xFF) << 16) |
+                (((seed >> 16) & 0xFF) << 8) | ((seed >> 24) & 0xFF))
+    for _ in range(nex):
+        h = (((h >> nsh) | (h << nsh)) & 0xFFFFFFFF) ^ aes_swap
+        h &= 0xFFFFFFFF
+    return (((h & 0xFF) << 24) | (((h >> 8) & 0xFF) << 16) |
+            (((h >> 16) & 0xFF) << 8) | ((h >> 24) & 0xFF))
+
+
+def _dlp_seed(mac, key39, iv):
+    ctr = bytes((mac[i % 6] ^ iv[i]) & 0xFF for i in range(16))
+    out = _aes_ctr(key39, ctr, b"\0\0\0\0")
+    return out[0] | (out[1] << 8) | (out[2] << 16) | (out[3] << 24)
+
+
+def uds_vectors(inc) -> None:
+    """Writes uds_vectors.h for test_uds.c: values computed here (hashlib
+    MD5/SHA-1, the reference AES above) that the C codec must reproduce."""
+    def carr(name, data):
+        body = ", ".join(str(b) for b in bytes(data))
+        return f"static const uint8_t {name}[] = {{{body}}};\n"
+
+    mac = [0x04, 0x03, 0xD6, 0x11, 0x22, 0x33]
+    comm_id, nid, net_id = 0x0A413245, 0x07, 0x89ABCDEF
+    md5_lens = [0, 3, 55, 56, 64, 120]
+    md5_in = [bytes((i * 7 + k) & 0xFF for i in range(n))
+              for k, n in enumerate(md5_lens)]
+    ctr_key = bytes(range(16))
+    ctr_ctr = bytes((i * 11 + 1) & 0xFF for i in range(16))
+    ctr_in = bytes((i * 5 + 2) & 0xFF for i in range(40))
+    key2d = bytes((i * 3 + 1) & 0xFF for i in range(16))
+    passwd = b"testpass"
+    beacon_key = bytes(range(16))
+    app = bytes(range(10))
+    nodes = [(0x1122334455667788, [0x41, 0x62] + [0] * 8, 1),
+             (0x99AABBCCDDEEFF00, [0x5A] + [0] * 9, 2),
+             (0, [0] * 10, 0)]
+    beacon = _beacon_build(mac, 11, comm_id, nid, 0x1234, net_id, 2, 3, app,
+                           nodes, beacon_key)
+    dlp_pkt = bytes((i * 13 + 7) & 0xFF for i in range(0x14))
+    dlp_seed_val = 0x12345678
+    key39 = bytes((i * 5 + 2) & 0xFF for i in range(16))
+    dlp_iv = bytes((i * 9 + 3) & 0xFF for i in range(16))
+
+    out = ["/* Generated by run.py for test_uds.c; do not edit. */\n",
+           "#ifndef UDS_VECTORS_H\n#define UDS_VECTORS_H\n",
+           "#include <stdint.h>\n",
+           f"#define UDS_VEC_MAXLEN 128\n",
+           f"#define UDS_VEC_MD5_N {len(md5_lens)}\n"]
+    rows = []
+    for i, b in enumerate(md5_in):
+        rows.append("{" + ", ".join(str(x) for x in (b + bytes(128 - len(b)))) +
+                    "}")
+    out.append("static const uint8_t uds_vec_md5_in[UDS_VEC_MD5_N]"
+               "[UDS_VEC_MAXLEN] = {\n  " + ",\n  ".join(rows) + "};\n")
+    out.append("static const uint32_t uds_vec_md5_len[UDS_VEC_MD5_N] = {" +
+               ", ".join(str(n) for n in md5_lens) + "};\n")
+    hrows = ["{" + ", ".join(str(x) for x in _md5(b)) + "}" for b in md5_in]
+    out.append("static const uint8_t uds_vec_md5_out[UDS_VEC_MD5_N][16] = {\n  "
+               + ",\n  ".join(hrows) + "};\n")
+    out.append(carr("uds_vec_ctr_key", ctr_key))
+    out.append(carr("uds_vec_ctr_ctr", ctr_ctr))
+    out.append(carr("uds_vec_ctr_in", ctr_in))
+    out.append(f"#define UDS_VEC_CTR_LEN {len(ctr_in)}\n")
+    out.append(carr("uds_vec_ctr_out", _aes_ctr(ctr_key, ctr_ctr, ctr_in)))
+    out.append(carr("uds_vec_host_mac", mac))
+    out.append(f"#define UDS_VEC_COMM_ID 0x{comm_id:08X}u\n")
+    out.append(f"#define UDS_VEC_ID {nid}u\n")
+    out.append(f"#define UDS_VEC_NET_ID 0x{net_id:08X}u\n")
+    out.append(carr("uds_vec_key2d", key2d))
+    out.append(carr("uds_vec_pass", passwd))
+    out.append(f"#define UDS_VEC_PASS_LEN {len(passwd)}u\n")
+    out.append(carr("uds_vec_ccmp_key",
+                    _ccmp_key(key2d, passwd, mac, comm_id, nid, net_id)))
+    out.append(carr("uds_vec_beacon_key", beacon_key))
+    out.append(carr("uds_vec_app_data", app))
+    out.append(f"#define UDS_VEC_APP_LEN {len(app)}u\n")
+    out.append(carr("uds_vec_beacon", beacon))
+    out.append(f"#define UDS_VEC_BEACON_LEN {len(beacon)}u\n")
+    out.append(carr("uds_vec_dlp_pkt", dlp_pkt))
+    out.append(f"#define UDS_VEC_DLP_LEN {len(dlp_pkt)}u\n")
+    out.append(f"#define UDS_VEC_DLP_SEED 0x{dlp_seed_val:08X}u\n")
+    out.append(f"#define UDS_VEC_DLP_CKSUM 0x{_dlp_checksum(dlp_pkt, dlp_seed_val):08X}u\n")
+    out.append(carr("uds_vec_key39", key39))
+    out.append(carr("uds_vec_dlp_iv", dlp_iv))
+    out.append(f"#define UDS_VEC_DLP_SEED2 0x{_dlp_seed(mac, key39, dlp_iv):08X}u\n")
+    out.append("#endif\n")
+    (inc / "uds_vectors.h").write_bytes("".join(out).encode("ascii"))
+
+
 def prepare() -> None:
     src = BUILD / "src"
     inc = BUILD / "include"
@@ -132,6 +411,7 @@ def prepare() -> None:
     (inc / "dirent.h").write_bytes(b"#include <sys/dirent.h>\n")
     romfs_fixture(BUILD / "romfs_test.bin")
     music_fixtures(BUILD / "music")
+    uds_vectors(inc)
 
 
 def music_fixtures(out: Path) -> None:
