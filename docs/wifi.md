@@ -1178,6 +1178,25 @@ from a GodMode9 dump of NWM with this extractor. Either way `STUBDATA.BIN`,
 `SD:/Aurora/wifi/`, and Settings > Wi-Fi and the Wi-Fi Test load them from
 there into shared FCRAM before each boot. Main.type5 is copied but not used.
 
+## Local wireless (UDS)
+
+The 3DS's console-to-console wireless (`nwm::UDS`, Download Play) is built on
+this same stack: the same AR6014 firmware, boot and WMI channel. It is **not**
+an infrastructure join, though - the console's NWM module drives UDS over its
+own **custom WMI command set** (command ids 0x60, 0x62, 0x63, 0x72 and more),
+not the standard `WMI_CONNECT` / `WMI_ADD_CIPHER_KEY` path this driver uses for
+WPA2. The host is a soft-AP beaconing Nintendo vendor tags; stations join, run
+an EAPoL logon to get a node id, then exchange CCMP data frames whose EtherType
+is 0x876D with an LLC/SNAP header identical to what `wifi_data_send` already
+builds.
+
+The protocol codec is written and PC-tested (`src/os/Uds.c`); the NWM module
+has been reverse-engineered down to the exact cmd 0x60 payload, the join
+sequence and the frame builders. The full protocol and the reverse-engineering
+record are in [`docs/uds.md`](uds.md). No on-console UDS code exists yet; when
+it does, the custom-WMI transport it needs will live beside the WMI code in
+`src/os/WiFi11.c`.
+
 ## Path forward
 
 1. Servicing the chip between commands: done for two TCP connections
@@ -1200,6 +1219,12 @@ rizin 0.9.1 (`/d/rizin-win-installer-vs2019_static-64/bin/rizin.exe`) operates o
 flat `.dec.code`. Load with `-a arm -b 16` (Thumb-2); vaddr equals file offset; runtime
 address equals vaddr plus `0x100000`. `aa` finds ~2371 functions; `aac` builds call
 xrefs; `axt` lists xrefs to the current seek. Load flat (no `-B`).
+
+For the UDS reverse engineering (2026-12-17) a different rizin build on this
+machine crashed on `aa` over the same blob, so that work used targeted `pd`
+plus a standalone Ghidra 12.1 headless decompile (a Java `GhidraScript`, since
+Ghidra 12.x Jython needs PyGhidra) and a small Thumb BL/BLX call-graph scanner
+for xrefs. Details in [`docs/uds.md`](uds.md).
 
 NWM landmarks: SDIO command issuer at `0x24940` (calls the SDCMD writer `0x33822`);
 TMIO register helper `0x187dc` (`ctrl==2` selects `0x1EC22000`); firmware-upload

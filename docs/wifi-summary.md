@@ -71,8 +71,17 @@ driver, and the Linux 3DS port's AR6014 support.
   dead until Settings or a reboot. Each connection also gets its own source
   port (PC-tested; not yet on a console).
 
+## Local wireless (UDS)
+
+The 3DS's console-to-console wireless runs on the same chip and firmware but
+over NWM's own custom WMI command set, not the WPA2 join. The protocol codec
+is written and PC-tested, and the NWM module has been reverse-engineered
+(the join recipe and frame layouts); no on-console code yet. See
+[`docs/uds.md`](uds.md).
+
 ## Not done
 
-WPA3, servicing the chip between commands, connections that outlive a
-command, and TLS 1.3. The hardware foundation, the firmware boot, the WMI
-channel, the scan, the join and the data path are in place.
+UDS/Download Play on hardware, WPA3, servicing the chip between commands,
+connections that outlive a command, and TLS 1.3. The hardware foundation, the
+firmware boot, the WMI channel, the scan, the join and the data path are in
+place.

@@ -12,6 +12,7 @@ ARM9 runs the OS; the ARM11 handles the hardware the ARM9 cannot reach.
 | Touchscreen | `src/os/Touch9.c` | `src/os/Touch11.c` |
 | Wi-Fi | `src/os/WiFi9.c`, `src/os/WiFiJoin.c` (the join, shared with apps), `src/os/AppNet.c` (the network for apps and `curl`), `src/os/WiFiTcp.c` (the TCP rings), `src/os/WiFiUdp.c` (the UDP rings, for apps), `src/os/Crypto.c` (the PMK) | `src/os/WiFi11.c`, `src/os/Wpa11.c` (WPA2), `src/os/Net11.c` (DHCP, ARP, DNS, ping, TCP, UDP) |
 | HTTPS | `src/os/Tls.c` (the TLS client, over BearSSL in `lib/bearssl`), `src/os/TlsRoots.c` (the roots, made by `tools/mkroots.py` from `assets/certs/roots.pem`) | the TCP connection in `src/os/WiFi11.c` |
+| Local wireless (UDS) | `src/os/Uds.c`, `include/uds.h` (the protocol codec: beacons, the encrypted node list, SecureData/EAPoL framing, Download Play; PC-tested in `sdk/tests/host/test_uds.c`, not yet built into the firmware) | planned: the custom WMI command set in `src/os/WiFi11.c` (see [`docs/uds.md`](uds.md)) |
 | GPU | `src/os/Gpu9.c` | `src/os/Gpu11.c` |
 | GPU 3D pipeline (P3D) | `src/os/P3d9.c` (command lists) | `src/os/P3d11.c` (runs them) |
 | Head tracking (New 3DS) | `ui3d_track()` in `src/os/Ui3d.c` | `src/os/FaceTrack.c` (the face finder; PC test in `tests/facetrack/`), `src/os/Cam11.c`, `src/os/Stereo11.c` |

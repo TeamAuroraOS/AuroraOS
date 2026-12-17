@@ -8,7 +8,14 @@ and EAPoL logon frames, and derives the data CCMP key and DLP checksum. Its
 host test (`sdk/tests/host/test_uds.c`, 8 scenarios, 73 checks) passes,
 cross-checked byte for byte against an independent Python implementation in
 `run.py` (MD5/SHA-1 from hashlib, a reference AES). The codec is not yet in the
-firmware Makefile or called by the driver; stages 2-6 below remain.
+firmware Makefile or called by the driver.
+
+**Stage 3 RE deep-dive done (2026-12-17), Ghidra-confirmed.** UDS runs over
+NWM's **custom WMI command set** (cmd 0x60/0x62/0x63/0x72...), not the standard
+ath6kl connect/key path. The join recipe, the exact cmd 0x60 payload and the
+LLC/SNAP framing are decompiled and recorded under *RE landmarks* below. Stages
+3 (join) and 4 (host) share this custom-WMI transport, so building that minimal
+transport is the next coding task. No join code written yet.
 
 This document is the design and the
 reverse-engineering record for giving AuroraOS the 3DS's own local wireless,
@@ -227,23 +234,158 @@ extraction because keyslot 0x2D is a hardware slot the boot ROM fills.
 
 ## RE landmarks in NWM (decrypted .code, runtime = file + 0x100000)
 
-Found 2026-12-17 with rizin over `exclude/0004013000002D02.dec.code`:
+NWM is **Thumb-2** code mapped at 0x100000. Found 2026-12-17, first with rizin
+over `exclude/0004013000002D02.dec.code` (`rizin -a arm -b 16 -m 0x100000`),
+then confirmed with a standalone Ghidra 12.1 headless decompile (the custom
+command layouts below). A Thumb BL/BLX call-graph scanner was used to find
+callers, since rizin's `aa` crashes on this blob.
 
 - Software AES: tables 0x3D558 (sbox/fwd) and 0x3D758; key expansion
   `fcn@0x11192c` (wrappers 0x111924, 0x1101d8, 0x12022c), encrypt `fcn@0x12c9f4`,
   decrypt `fcn@0x12e618`.
-- WMI command builders: a cluster of wrappers around 0x13258a..0x132754, each
-  forwarding to a builder at 0x1358xx..0x1364xx; the station scan/connect
-  sequence (SET_SCAN_PARAMS, SET_BSS_FILTER, SET_PROBED_SSID,
-  SET_CHANNEL_PARAMS, START_SCAN, CONNECT) is assembled there, and the AP /
-  CreateNetwork path is the next thing to isolate for hosting.
 - Nintendo OUI, continuous-scan SSID string and the 2.4 GHz channel frequency
-  table sit together near 0x13d000.
+  table sit together near 0x13d000; network/beacon templates at 0x13d4fd,
+  0x13d504, 0x13d526 and 0x13e153.
+- SecureData TX frame builder `fcn@0x11ebf4` (loads the 0x876D EtherType literal
+  at 0x11ec3c, then frame helpers 0x11e698 / 0x11e67e).
+- EAPoL TX frame builder `fcn@0x1379f0` (0x888E literal at 0x137ab8). Both
+  frame builders feed the common "send LLC frame with EtherType" path
+  `FUN_00117ec0`, which calls `FUN_0011e698` to write the LLC/SNAP + EtherType.
 
-Still to resolve from NWM: the exact WMI command id and argument layout that
-starts AP mode and installs the beacon IEs; how the host receives EAPoL Start
-frames and the client receives Logoff; whether the firmware exposes raw
-management frames.
+### The big finding: UDS uses NWM's **custom WMI command set**
+
+UDS is **not** driven by the standard ath6kl commands Aurora already issues for
+infrastructure (CONNECT 1, ADD_CIPHER_KEY 22, START_SCAN 7). NWM has its own
+block of **custom WMI commands, ids 0x60 and 0x63-0x72** (96, 99-114), all sent
+through one common sender:
+
+- `wmi_send fcn@0x118140(dev, buf, cmd_id, sync_flag)`: writes `cmd_id` as a
+  u16 at the WMI frame head (`strh`), `sync_flag` in {1,3} takes extra locks.
+  It special-cases cmd 0x26 (38).
+- Each command has a builder at 0x135ef4-0x136610 behind a validating wrapper
+  at 0x13258a+. Builder -> command-id and payload shape, as read 2026-12-17
+  (field names are inferred unless noted):
+  - **0x60** - the unified "set network parameters" command (host and join).
+    Exact payload decompiled below; it carries the network identity, a single
+    <=0x20 variable field (the 16-byte data key), two u8 node counts, a role
+    byte and a u16 entry list. (An earlier rizin note of "two 16-byte keys" was
+    wrong; corrected from the Ghidra decompile below.)
+  - **0x6f**, **0x6c** - 6-byte payload (a MAC address each).
+  - **0x71** - 8-byte payload (two u32).
+  - **0x70**, **0x6e** - 1-byte payload (a flag/index each).
+  - **0x72** - the **frame-transmit** command (builder 0x136136): a fragmenting
+    send of 0x21-byte records, 2-byte header (more-fragments flag, count).
+
+The standard **scan still looks reusable**: UDS hosts emit ordinary 802.11
+beacons, which the firmware reports through BSSINFO during a normal scan, so
+Aurora's existing scan + IE parse should surface UDS networks (medium
+confidence; verify on hardware). Only connect / key-install / data / host are
+custom.
+
+### Consequence for the plan
+
+Because the join path is custom WMI (not the WPA2 CONNECT path), **stages 3 and
+4 share machinery**: the same custom-command transport (`wmi_send` equivalent),
+the same frame-TX command (0x72), the cmd-0x60 family, and the EAPoL/SecureData
+builders. Implementing a minimal custom-WMI layer is the real first task, and it
+serves both joining and hosting.
+
+### The custom-command id list (Ghidra-confirmed 2026-12-17)
+
+Decompiled with a standalone Ghidra 12.1 headless run - the `rea` Ghidra
+provider rejects raw ARM on Windows, so this used `analyzeHeadless` with a
+`GhidraScript` that decompiles the functions by address. wrapper -> builder ->
+cmd id -> callers:
+
+| cmd  | builder   | wrapper   | used by                      | payload                      |
+|------|-----------|-----------|------------------------------|------------------------------|
+| 0x60 | 0x136298  | 0x1326c8  | host 0x12957c, join 0x12bd5e | set network params (below)   |
+| 0x62 | 0x136444  | 0x132754  | join (conn_type 1)           | commit (below)               |
+| 0x63 | 0x1361fa  | 0x13268c  | join (conn_type 2)           | one u16                      |
+| 0x65 | 0x136234  | 0x1326aa  | host                         | var + memcpy                 |
+| 0x66 | 0x1363de  | 0x132736  | host                         | var + memcpy                 |
+| 0x6c | 0x13602e  | ~0x1325e2 | host                         | 6-byte MAC                   |
+| 0x6e | 0x136104  | 0x13262c  | host                         | 1 byte                       |
+| 0x6f | 0x135ef4  | 0x132584  | host                         | 6-byte MAC                   |
+| 0x70 | 0x1360ca  | 0x13260a  | host                         | 1 byte                       |
+| 0x71 | 0x136082  | 0x1325e8  | host                         | 8 bytes (two u32)            |
+| 0x72 | 0x136136  | 0x132666  | data TX 0x12a520             | frame transmit (fragmenting) |
+| 0x64 0x67 0x69 0x76 0x23 | - | -       | set/get helpers              | various                      |
+
+`wmi_send fcn@0x118140(dev, buf, cmd_id, sync_flag)` writes `cmd_id` as a u16
+at the buffer head; `sync_flag` takes a lock before (1/3) and after (2/3) the
+send. cmd 0x26 alone gets an AES path (a secured WMI command); the UDS commands
+use `sync_flag` 0 - sent in the clear over the host/chip bus.
+
+### cmd 0x60 payload (set network parameters) - exact
+
+Builder 0x136298. The join/host handlers fill a connection struct at
+`[ctx+0x10]` that maps almost 1:1 to this payload. Total size `0x38 + 2*N`:
+
+```
+0x00 u16   size/capacity      (validated 0x3e..0x7530)
+0x02 u8    flag               0x03 u8  flag
+0x04 u8    node count A (<=16) 0x05 u8  flag        0x06 u8 flag
+0x07 3B    3-byte id field     (from struct+0x07)
+0x0b u8    node count B (<=16)
+0x0c u8    L = field length    (<=0x20)
+0x0d ..    L bytes: the 16-byte data CCMP key (slot 0x0d..0x2c)
+0x2d 3B    3-byte id field     (from struct+0x2d)
+0x30 0x31 0x32 0x33  u8 x4 flags
+0x34 u8    count               (<0x65)
+0x35 u8    role/type           {0,1,2}
+0x36 u8    flag
+0x37 u8    N = entry count     (<0x0f)
+0x38 N*u16 entry list          (from struct+0x38)
+```
+
+The 16-byte data key sits at 0x0d: NWM touches **no** AES MMIO itself, so it has
+the key derived elsewhere (keyslot 0x2D, via a crypto service) and passes the
+finished key here; the chip firmware does the CCMP. The **beacon key** is *not*
+sent to the chip - NWM decrypts beacon node lists in software (AES tables at
+0x3D558). High confidence; the one unconfirmed point is that 0x0d holds the
+derived key rather than a passphrase - settle it from the service-layer
+struct-fill or on hardware.
+
+### Join and host sequences (decompiled)
+
+High-level join `FUN_0012bd5e` (dispatched indirectly from the UDS service
+table), with `connection_type = struct[0xc]`:
+
+```
+cmd 0x60 (set network params, with the data key)        // always
+if connection_type == 1:  cmd 0x62 (commit)             // builder mixes consts
+                                                        // 0x28009812 / 0xd83d2d0e
+if connection_type == 2:  cmd 0x63 (one u16)
+require connection_type < 3
+```
+
+The EAPoL logon and app data then run over **cmd 0x72** (the frame-transmit
+command): a fragmenting send of 0x21-byte records, 2-byte header =
+(more-fragments flag, record count). Host `FUN_0012957c` issues cmd 0x60 plus
+0x62, 0x63, 0x65, 0x66, 0x6e, 0x6f, 0x70, 0x71.
+
+`cmd 0x62` builder 0x136444 payload: `u16 @0; 3B @2; u32 @5; u8 @9; u16 @0x0a;
+u8 @0x0c; u8 @0x0d; u8 @0x0e; u8 @0x0f = M; then M u16 entries @0x10`.
+
+### Frame framing confirmed
+
+`FUN_0011e698` builds the 802.11 data-frame body as **LLC/SNAP + EtherType**:
+DSAP 0xAA, SSAP 0xAA, control 3, OUI 00 00 00, then the EtherType big-endian -
+exactly what `src/os/Uds.c` and the existing `wifi_data_send` already produce.
+SecureData TX builder 0x11ebf4 sets type 0x876D; EAPoL builder 0x1379f0 sets
+0x888E; both go through the common send `FUN_00117ec0`. Incoming
+association/node frames are handled by `FUN_00138710` (copies the peer MAC, adds
+the node via 0x137ace, advances state by `[ctx+0xcc]` in {2,4,0x10}).
+
+### Still to resolve from NWM
+
+- Confirm cmd 0x60 offset 0x0d is the derived 16-byte data key (not a
+  passphrase) and the exact `role` value for client - from the service-layer
+  struct-fill (indirect-dispatched) or empirically on hardware.
+- The cmd 0x72 0x21-byte record format for the EAPoL/SecureData payloads, and
+  the receive-side EtherType demux that delivers app frames up.
+- Whether the firmware exposes **raw management frames** at all.
 
 ## Plan (staged, each stop reviewed and hardware-checked)
 
@@ -259,11 +401,15 @@ management frames.
 2. **The beacon key.** Extend `tools/nwm_extract.py` and the on-console
    firmware copy to read the 16-byte beacon key from NWM; store it beside the
    blobs. Verify the extractor on the PC.
-3. **Join a UDS host (station).** Reuse the working scan/connect path with UDS
-   connect parameters; add the EAPoL Start exchange and CCMP data frames as a
-   new network mode. First hardware test: Aurora joins a libctru-UDS homebrew
-   host on the Luma 3DS and exchanges an app packet. Add a C-SDK/Auric
-   app-facing API mirroring `udsSendTo`/`udsPullPacket`.
+3. **Join a UDS host (station).** [RE done 2026-12-17; see *RE landmarks*.]
+   Reuse the working **scan** (UDS hosts beacon normally), but the connect is
+   **not** the WPA2 path: it is NWM's custom WMI commands - a minimal
+   custom-command transport (sender like NWM's 0x118140), then cmd 0x60
+   (client role, with the derived data key + beacon key) + cmd 0x62, then the
+   EAPoL logon and SecureData exchange over cmd 0x72 using the stage-1 codec.
+   Stages 3 and 4 share this transport. First hardware test: Aurora joins a
+   libctru-UDS homebrew host on the Luma 3DS and exchanges an app packet. Add a
+   C-SDK/Auric app-facing API mirroring `udsSendTo`/`udsPullPacket`.
 4. **Host a UDS network (AP mode).** Reverse and implement the AP-mode WMI
    commands; broadcast correct beacons; accept joiners (EAPoL Logoff, node
    table). First hardware test: a phone/PC monitor capture (or a plain scanner)

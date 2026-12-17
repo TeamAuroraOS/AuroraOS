@@ -116,6 +116,7 @@ Settings. More in [`docs/home.md`](docs/home.md).
 * [`docs/update.md`](docs/update.md): System Update, the updater, the update server and publishing a release
 * [`docs/wifi.md`](docs/wifi.md): Wi-Fi bring-up and copying the firmware
 * [`docs/tls.md`](docs/tls.md): HTTPS and the certificates it trusts
+* [`docs/uds.md`](docs/uds.md): local wireless (UDS) and Download Play - the design, protocol and reverse-engineering notes (in progress)
 * [`docs/audio.md`](docs/audio.md): CSND playback and the ARM11 core
 * [`docs/gpu.md`](docs/gpu.md): the PICA200 driver and the rendering path
 * [`docs/ui.md`](docs/ui.md): shapes, screen transitions and animation
