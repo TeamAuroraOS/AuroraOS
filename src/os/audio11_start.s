@@ -134,8 +134,10 @@ smp11_stub:
     mcr   p15, 0, r0, c1, c0, 1
     mvn   r0, #0
     mcr   p15, 0, r0, c3, c0, 0   @ domains: manager, nothing is checked
-    mcr   p15, 0, r1, c2, c0, 2
+    mov   r1, #0
+    mcr   p15, 0, r1, c2, c0, 2   @ TTBCR.N=0: use TTBR0 for all addresses
     ldr   r0, .Lsmp_tt
+    orr   r0, r0, #2              @ TTBR0.S: table is in shared FCRAM
     mcr   p15, 0, r0, c2, c0, 0
     mov   r0, #0xF00000
     mcr   p15, 0, r0, c1, c0, 2   @ cp10 and cp11
