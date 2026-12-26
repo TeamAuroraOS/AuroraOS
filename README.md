@@ -34,8 +34,8 @@ console. With autoboot on, hold **A** as the firm starts to get its menu. See
 
 ## How to build
 
-- You need devkitpro installed and set to path you can install it here https://devkitpro.org/wiki/Getting_Started
-- You also need firmtool installed you can get it from here https://github.com/TuxSH/firmtool
+- You need [devkitpro](https://devkitpro.org/wiki/Getting_Started) installed and set to path.
+- You also need [firmtool](https://github.com/TuxSH/firmtool) installed.
 Optional:
 - Copy the `Aurora/Store` folder to `SD:/Aurora/Store` for aShop's banners and
   welcome art
