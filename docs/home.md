@@ -101,7 +101,9 @@ The Home Menu has its own song, which starts when the startup sound is over and
 loops at 70% volume under the clicks. It stops when anything opens from here and
 when the lid closes, and restarts from the top on the way back; folders and
 pop-ups are part of the Home Menu and do not stop it. Settings > Home music turns
-it off. How it works: [`audio.md`](audio.md), "The Home Menu's song".
+it off. How it works: [`audio.md`](audio.md), "The Home Menu's song". Files and
+Settings have songs of their own, under Settings > System music, and so does the
+setup wizard.
 
 ### The action menu (Y)
 
@@ -296,7 +298,7 @@ the new description, sliding in from the side the selection moved to. Each group
 | Group | Rows |
 |-------|------|
 | Internet Settings | Wi-Fi, Wi-Fi Test |
-| Display & Sound | Theme, Accent colour, Brightness, Head tracking, 3D position, Tracking direction, Startup sound, Home music, aShop music, Menu sounds |
+| Display & Sound | Theme, Accent colour, Brightness, Head tracking, 3D position, Tracking direction, Startup sound, Home music, aShop music, System music, Menu sounds |
 | Data Management | Clear Cache, Reset |
 | Other Settings | Clock, Full power, Camera, Autoboot, Touch calibration, System Update, About, 3D Model Test, GPU Test, Debug Crash |
 

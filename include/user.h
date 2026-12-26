@@ -31,7 +31,8 @@
 #define USER_SOUND_SHOP_OFF    0x02u /* aShop's music and its chime */
 #define USER_SOUND_MENU_OFF    0x04u /* select, back and move */
 #define USER_SOUND_HOME_OFF    0x08u
-#define USER_SOUND_MASK        0x0Fu
+#define USER_SOUND_SYSTEM_OFF  0x10u /* the songs of Files and Settings */
+#define USER_SOUND_MASK        0x1Fu
 
 /* Offset of the New 3DS's full power switch, 1 for off. Older files have a zero
  * here, which is on. */

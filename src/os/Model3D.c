@@ -10,6 +10,7 @@
 #include "timer.h"
 #include "touch.h"
 #include "ui.h"
+#include "uisound.h"
 #include "model_shbin.h" /* generated from model.v.pica */
 
 extern void os_dcache_flush(void);
@@ -607,6 +608,7 @@ static void load(Stats *st) {
     glb_cube(&model);
     return;
   }
+  ui_sound_loading_start(1);
   if (glb_load(MODEL_PATH, &model, progress, st->note, sizeof(st->note))) {
     if (model.tex_failed) {
       char *p = put_int(st->note, (int)model.tex_failed);
@@ -625,6 +627,7 @@ static void load(Stats *st) {
       put_str(p, ": a cube")[0] = 0;
     glb_cube(&model);
   }
+  ui_sound_loading_stop();
   f_mount(NULL, "", 0);
 }
 

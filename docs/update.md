@@ -15,9 +15,9 @@ Settings > System Update has these rows:
 | Row | Does |
 |-----|------|
 | Check for Updates | joins the saved Wi-Fi network if needed and asks the server about the newest release |
-| Install *Beta 9 v0.1.8* | shown when a newer release exists: asks once, then downloads the updater and starts it |
+| Install *Beta 10 v0.1.9* | shown when a newer release exists: asks once, then downloads the updater and starts it |
 | Release Notes | the release's notes in the text viewer (the top screen shows the first lines) |
-| Restore *Beta 8 v0.1.7-everest* | shown when an update left a backup: puts the replaced files back and restarts |
+| Restore *Beta 9 v0.1.8-Pulsar* | shown when an update left a backup: puts the replaced files back and restarts |
 
 The bottom of the screen shows the installed version. An update needs 20%
 battery, or the charger.
@@ -28,7 +28,7 @@ to date*, *waiting*, *downloading*, *ready*, *installed*. HOME cancels it while
 it downloads, and returns to the unchanged AuroraOS. From *Install the files*
 on it must not be stopped, and the screen says *Keep the console on*.
 
-After the restart the new AuroraOS shows *Updated to Beta 9 v0.1.8* once, or
+After the restart the new AuroraOS shows *Updated to Beta 10 v0.1.9* once, or
 *The update did not finish* with the reason.
 
 In the terminal:

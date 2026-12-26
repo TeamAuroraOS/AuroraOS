@@ -139,7 +139,7 @@ replaced is under "Replacing a running core" below.
 
 ## The OS's own sounds
 
-`src/os/UiSound.c` plays the seven sounds in `assets.pak` ([`assets.md`](assets.md),
+`src/os/UiSound.c` plays the eleven sounds in `assets.pak` ([`assets.md`](assets.md),
 "Sounds"). They use voices, which are free while the OS runs, so channel 0
 (the Music app, Files) is never touched:
 
@@ -147,14 +147,19 @@ replaced is under "Replacing a running core" below.
 |-------|-------|--------|------|
 | startup | 2 | `0x27D80000`, 256 KB | once the Home Menu is drawn, when `audio_boot()` loaded or replaced the core; a HOME return finds the core running and stays quiet |
 | Home music | 0, looped, at 70% | `0x27100000`, 5 MB, with its packed form at `0x27600000`, 1.5 MB | see "The Home Menu's song" below |
+| Files and Settings songs | 0, looped | `0x24800000`, 8 MB, packed at `0x27780000`, 4.5 MB | see "The songs of Files, Settings and the setup wizard" below |
+| setup wizard's song | 0, looped | `0x24000000`, 16 MB, packed in the same 4.5 MB | the same |
 | install chime | 1 | `0x27DC0000`, 256 KB | when a download has passed its SHA-256 check and been renamed into place (`dl_finish()`) |
 | select, back | 3 | `0x27E00000`, 256 KB for the three menu sounds | see "Menu sounds" below |
 | move | 4 and 5 in turn | the same 256 KB | see "Menu sounds" below |
-| aShop music | 0, looped | `0x27E40000`, 1.75 MB to `0x28000000` | from aShop's start (after the account check, before "Connecting to aShop...") until it closes |
+| aShop music | 0, looped | `0x27E40000`, 1.25 MB | once "Connecting to aShop..." is over and the catalogue is drawn, until aShop closes |
+| loading sound | 0, looped | `0x27F80000`, 384 KB, with its packed form at `0x27FE0000`, 128 KB to `0x28000000` | see "The loading sound" below |
 
 `UI_SOUND_ADDR` (`0x27D80000`) to `0x28000000`, the end of Old 3DS FCRAM, is
-used by nothing else. The buffers hold 4 s for each short sound, 4 s for the
-three menu sounds together (they use 1.4 s) and 28 s for the music (the song is
+used by nothing else but the Terminal's test of the other cores (`systemctl
+status cores`), which writes from `0x27F00000` and has the loading sound read again.
+The buffers hold 4 s for each short sound, 4 s for the
+three menu sounds together (they use 1.4 s) and 20 s for the music (the song is
 17.5 s). A sound is decoded from the pack to 16-bit PCM before it plays.
 `ui_sound_boot()`, called once the Home Menu is drawn, mounts the card itself,
 starts the startup sound on a cold boot and then decodes the three menu sounds
@@ -170,7 +175,7 @@ and `audio_voices_stop_mask()` wait for a present too. A core running a Wi-Fi
 command takes no request, so `UiSound.c` skips a sound while
 `wifi_direct_active()`. When aShop closes it stops only voices 0 and 1, so the
 back sound of leaving plays out. If a Wi-Fi command is still running then, the
-music plays on until the next aShop visit or a boot stops it. Once started, a
+music plays on until `ui_sound_song_tick()` finds the core free. Once started, a
 channel needs nothing more from the core, so the music carries on through
 joins and downloads. It also plays with the lid closed, like all sound but the
 Home Menu's song (see "Brightness, the system menu and the lid").
@@ -180,8 +185,9 @@ The aShop song peaks at full scale, so the chime over a loud passage may clip;
 that has not been heard yet. The menu sounds are quieter: select and back peak
 at -14 dBFS, move at -25 dBFS.
 
-Settings has four rows (in Display & Sound since 2026-12-08): Startup sound; Home music; aShop music, which covers
-the chime too; and Menu sounds. They are bits 0, 3, 1 and 2 of `USER.dat` byte
+Settings has five rows (in Display & Sound since 2026-12-08): Startup sound; Home music; aShop music, which covers
+the chime too; System music, for Files, Settings and the loading
+sound; and Menu sounds. They are bits 0, 3, 1, 4 and 2 of `USER.dat` byte
 52 (`USER_SOUND_*` in `include/user.h`). A set bit means off, so files from
 before read as all on. A, a tap, Left or Right switches a row, and the change
 is saved at once. The click comes after the switch, so turning Menu sounds on
@@ -239,6 +245,75 @@ calls on every pass of the menu's loop:
 
 The whole decode is about 0.3 s of ARM9 time by estimate, so it should finish
 well inside the startup sound; that has not been measured on a console.
+
+### The songs of Files, Settings and the setup wizard
+
+Made by Sourceman. Added on 2026-12-26 and not yet heard on a console:
+
+- **Files** (84.8 s) plays while the File Explorer is open, its viewers and
+  pop-ups included. Playing a WAV file stops it, and closing that message starts
+  it again from the top.
+- **Settings** (111.7 s) plays on every Settings screen. 3D Model Test stops it,
+  since the viewer uses its memory.
+- **Setup** (174 s) plays through the wizard that runs before the first Home
+  Menu, its Wi-Fi screens included.
+
+They loop, at full volume: they are mixed 6 to 11 dB below the Home Menu's song.
+Each ends in a fade, so the start of a new pass is heard as one. Settings >
+System music turns off the first two and the loading sound (`USER_SOUND_SYSTEM_OFF`), and in Settings
+the change is heard at once. The wizard runs before there is anything to turn
+off. The lid and a banner's jingle in the Aurora Menu's Dock stop them, and they
+start again from the top afterwards.
+
+`ui_sound_song_start(song, mounted)` reads the packed song in one go, once the
+screen has been drawn: 1.6, 2.1 and 3.3 MB, estimated at 0.2 to 0.4 s from the
+card's clock and not measured. `mounted` is 1 in Files, which keeps the card
+mounted while it is open; mounting again would drop its mount.
+`ui_sound_song_tick()`, called from `get_keys_down()` and so on every screen, then
+decodes for about a millisecond per pass and posts the voice when it is done. It
+never uses the card.
+
+The memory is free on an Old 3DS too:
+
+- Files and Settings decode to `0x24800000`, above the Home Menu's banners, and
+  share it. So the menu's own song stays loaded, and opening the same screen
+  twice in a row reads nothing.
+- The wizard's song needs 11.4 MB, so it starts at `0x24000000`. No banner is
+  loaded before the wizard is over.
+- The packed form of all three goes behind the menu song's, in 3D Model's file
+  buffer.
+
+An app is staged at `0x24000000` and 3D Model's arena is there, so
+`os_start_file()` calls `ui_sound_song_lost()` first, and `ui_sound_home_lost()`
+after 3D Model covers these songs too. A launch that fails starts the song again.
+
+### The loading sound
+
+`Aurora-LOADING.wav` (5 s, by Sourceman) loops while a screen waits for the network
+or for something to load. Added on 2026-12-26, not yet heard on a console. It plays
+over:
+
+- Settings > Wi-Fi searching for networks and connecting, in the wizard too;
+- the account screens' "Connecting to Aurora..." and "Joining", but not the code
+  screen, which waits for a person;
+- "Connecting to aShop...", the icons fetched after it, and Options > refresh;
+- System Update while it checks and while it downloads the updater;
+- "Loading..." before an app starts, before a track in the Music app plays and
+  while 3D Model reads its file.
+
+Downloads in aShop keep aShop's music. The text viewer's "Loading..." stays
+silent: it is over in a moment, and would send the Files song back to its start.
+The Terminal has no music or loading sound.
+
+It takes voice 0, so whatever music was on ends, and the screen's own song starts
+again from the top afterwards. The core plays nothing new during a Wi-Fi command,
+so `ui_sound_loading_start(mounted)` is called once the waiting screen is drawn and
+before the command is posted. `ui_sound_loading_stop()` ends it; if B left a
+command still running, `ui_sound_song_tick()` stops it when the core is free.
+
+It is read (93 KB) with the menu sounds in `ui_sound_boot()` and decoded a slice at a
+time while the Home Menu is up, so that launching an app does not wait for it. A
+screen that needs it earlier, such as the wizard, reads and decodes it at once.
 
 ### Menu sounds
 

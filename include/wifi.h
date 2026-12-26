@@ -219,10 +219,20 @@ typedef struct {
   volatile uint32_t session_ends;
   volatile uint32_t session_end;
   volatile uint32_t session_reason;
+  volatile uint32_t fw_version;
+  volatile uint32_t regdomain;
+  volatile uint32_t scan_chans;
+  volatile uint32_t chan_why;
+  volatile uint32_t ocr_polls;
 } WifiShared;
 
-/* Why the core ended a session. All but WIFI_END_LEFT mean only a new join,
- * which resets the chip, can bring the network back. */
+enum {
+  WIFI_CHAN_ALL = 0,
+  WIFI_CHAN_REFUSED,
+  WIFI_CHAN_SILENT,
+};
+
+/* Why the core ended a session. */
 enum {
   WIFI_END_NONE = 0,
   WIFI_END_LEFT,    /* WIFI_NETOP_LEAVE */
@@ -232,6 +242,7 @@ enum {
   WIFI_END_CREDITS, /* no send credit came back */
   WIFI_END_SEND,    /* frames kept failing to go out */
   WIFI_END_RECV,    /* frames kept reading wrong */
+  WIFI_END_LEASE,
 };
 
 /* How far joining got (WifiShared.conn_stage). */

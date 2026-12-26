@@ -5,7 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Nintendo%203DS-red?logo=nintendo3ds&logoColor=white)
 ![Status](https://img.shields.io/badge/status-in%20development-yellow)
 
-Aurora is a custom OS for the Nintendo 3DS. **Current version: Beta 9 v0.1.8-Pulsar**
+Aurora is a custom OS for the Nintendo 3DS. **Current version: Beta 10 v0.1.9-Quasar**
 
 *Built using knowledge from GodMode9 and Luma source code.*
 

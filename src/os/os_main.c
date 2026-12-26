@@ -141,6 +141,7 @@ u32 get_keys_down(void) {
   crash_poll_arm11();
   u32 physical = get_keys();
   u32 cpad = cpad_directions();
+  ui_sound_song_tick();
   if (lid_resumed) {
     /* What is held as the lid opens is not a new press. */
     prev_physical_keys = physical;
@@ -461,6 +462,7 @@ typedef enum {
   SET_STARTUP_SOUND,
   SET_HOME_MUSIC,
   SET_SHOP_MUSIC,
+  SET_SYSTEM_MUSIC,
   SET_MENU_SOUNDS,
   SET_3D_TRACK,
   SET_3D_CENTRE,
@@ -570,6 +572,11 @@ static void settings_content(int id, u32 *asset, const unsigned char **icon,
       *asset = ASSET_ICON_MUSIC_32;
       *icon = icon_music_bits; *name = L(STR_SHOP_MUSIC);
       *value = L((g_cfg.sound_off & USER_SOUND_SHOP_OFF) ? STR_OFF : STR_ON);
+      break;
+    case SET_SYSTEM_MUSIC:
+      *asset = ASSET_ICON_MUSIC_32;
+      *icon = icon_music_bits; *name = L(STR_SYSTEM_MUSIC);
+      *value = L((g_cfg.sound_off & USER_SOUND_SYSTEM_OFF) ? STR_OFF : STR_ON);
       break;
     case SET_MENU_SOUNDS: {
       int off = g_cfg.sound_off & USER_SOUND_MENU_OFF;
@@ -923,7 +930,8 @@ static const u8 grp_display[] = {SET_THEME,         SET_ACCENT,
                                  SET_BRIGHTNESS,    SET_3D_TRACK,
                                  SET_3D_CENTRE,     SET_3D_DIR,
                                  SET_STARTUP_SOUND, SET_HOME_MUSIC,
-                                 SET_SHOP_MUSIC,    SET_MENU_SOUNDS};
+                                 SET_SHOP_MUSIC,    SET_SYSTEM_MUSIC,
+                                 SET_MENU_SOUNDS};
 static const u8 grp_data[] = {SET_CLEAR_CACHE, SET_RESET};
 static const u8 grp_other[] = {SET_CLOCK,   SET_FULL_POWER, SET_CAMERA,
                                SET_AUTOBOOT, SET_TOUCHCAL,  SET_UPDATE,
@@ -1001,7 +1009,8 @@ static void settings_draw(int sel) {
 
 static int is_sound_row(int id) {
   return id == SET_STARTUP_SOUND || id == SET_HOME_MUSIC ||
-         id == SET_SHOP_MUSIC || id == SET_MENU_SOUNDS;
+         id == SET_SHOP_MUSIC || id == SET_SYSTEM_MUSIC ||
+         id == SET_MENU_SOUNDS;
 }
 
 /* The sound rows switch in place, with A, a tap, Left or Right. The click
@@ -1011,10 +1020,13 @@ static void sound_toggle(int id) {
   g_cfg.sound_off ^= id == SET_STARTUP_SOUND ? USER_SOUND_STARTUP_OFF
                      : id == SET_HOME_MUSIC  ? USER_SOUND_HOME_OFF
                      : id == SET_SHOP_MUSIC  ? USER_SOUND_SHOP_OFF
-                                             : USER_SOUND_MENU_OFF;
+                     : id == SET_SYSTEM_MUSIC ? USER_SOUND_SYSTEM_OFF
+                                              : USER_SOUND_MENU_OFF;
   ui_sound_config(g_cfg.sound_off);
   ui_sound_select();
   user_config_save(&g_cfg);
+  if (id == SET_SYSTEM_MUSIC)
+    ui_sound_song_start(UI_SONG_SETTINGS, 0);
   settings_draw(set_cur);
 }
 
@@ -2353,12 +2365,14 @@ static int wifi_job(WifiShared *w, const char *ssid, const char *pass) {
   wifi_job_drawn = 0;
   if (ssid)
     wifi_request(ssid, pass);
+  ui_sound_loading_start(0);
   wifi_run_draw = wifi_progress_draw;
   int done = wifi_run(w, 1, ssid ? WIFI_OPT_CONNECT | WIFI_OPT_STAY : 0u,
                       180000u, &stop, &waited, "");
   wifi_run_draw = 0;
   if (!done)
     done = wifi_job_wait(w, &waited);
+  ui_sound_loading_stop();
   if (ssid)
     wifi_request_clear();
   if (!done)
@@ -3280,6 +3294,7 @@ static const Person team[] = {
     {ASSET_PERSON_STAR_40,     "Star",     "Founder"},
     {ASSET_PERSON_ATEXBG_40,   "AtexBg",   "Low-level Developer"},
     {ASSET_PERSON_SAIITANAA_40,"Saiitanaa","Low-level Developer"},
+    {ASSET_PERSON_CRACKY_40,   "Cracky",   "Low-level Developer"},
     {ASSET_PERSON_KYAERO_40,   "Kyaero",   "Interface Designer"},
     {ASSET_PERSON_SECRET_40,   "Secret",   "Drivers and GPIO"},
     {ASSET_PERSON_LEWECK_40,   "LeweckBanana", "Song Artist"},
@@ -3319,7 +3334,7 @@ static void info_top(void) {
   char cid[33];
 
   value[0] = AURORA_VERSION;
-  value[1] = L(STR_UPDATE_NONE);
+  value[1] = L(STR_UPDATE_SUPPORTED);
   value[2] = info_cid(cid);
   value[3] = aurora_is_new3ds() ? "New Nintendo 3DS" : "Nintendo 3DS";
 
@@ -3525,7 +3540,10 @@ static void account_open(void) { account_screen(g_cfg.name); }
 
 static void os_launch_app(const char *path);
 static void os_boot_system(const char *path);
-static void update_open(void) { update_screen(os_launch_app, os_boot_system); }
+static void update_open(void) {
+  update_screen(os_launch_app, os_boot_system);
+  ui_sound_song_start(UI_SONG_SETTINGS, 0); /* a failed launch stopped it */
+}
 
 static void reset_screen(void) {
   int confirmed = 0;
@@ -3659,14 +3677,17 @@ static void settings_group(const SetGroup *g) {
         case SET_STARTUP_SOUND:
         case SET_HOME_MUSIC:
         case SET_SHOP_MUSIC:
+        case SET_SYSTEM_MUSIC:
         case SET_MENU_SOUNDS: sound_toggle(id); break;
         case SET_TOUCHCAL: sub = touch_cal_screen; break;
         case SET_WIFITEST: sub = wifi_test_screen; break;
         case SET_GPUTEST:  sub = gpu_test_screen; break;
         case SET_MODELTEST:
           ui_sound_select();
+          ui_sound_song_stop();
           open_screen(model_screen);
           ui_sound_home_lost();
+          ui_sound_song_start(UI_SONG_SETTINGS, 0);
           settings_group_header(g);
           settings_draw(sel);
           break;
@@ -3921,6 +3942,7 @@ static void settings_open(void) {
   sg_top_draw(sel);
   sg_paint(sel);
   anim_present(ANIM_BOTH);
+  ui_sound_song_start(UI_SONG_SETTINGS, 0);
   while (1) {
     u32 k = get_keys_down();
     int next = sg_move(sel, k, &col), tx, ty, activate = 0, show = 0, ms;
@@ -3947,6 +3969,7 @@ static void settings_open(void) {
       if (show)
         anim_present(show);
       ui_sound_back();
+      ui_sound_song_stop();
       return;
     }
     if (activate || (k & BUTTON_A)) {
@@ -4218,6 +4241,7 @@ static void launch_msg(const char *msg, Color color) {
 
 /* After a failed launch; the caller's redraw fades the message away. */
 static void launch_wait_back(void) {
+  ui_sound_loading_stop();
   while (!(get_keys_down() & BUTTON_B))
     ui_idle();
   anim_transition(ANIM_FADE, ANIM_BOT);
@@ -4300,12 +4324,14 @@ static void os_start_file(const char *path, int system) {
   static FIL app_file;
 
   launch_msg(L(STR_LOADING), COLOR_WHITE);
+  ui_sound_song_lost(); /* the app is staged over it */
 
   if (f_mount(&app_fs, "", 1) != FR_OK) {
     launch_msg("SD mount failed.  B: back", COLOR_RED);
     launch_wait_back();
     return;
   }
+  ui_sound_loading_start(1);
   if (f_open(&app_file, path, FA_READ) != FR_OK) {
     launch_msg("Open failed.  B: back", COLOR_RED);
     f_mount(NULL, "", 0);
@@ -4356,6 +4382,7 @@ static void os_start_file(const char *path, int system) {
     aurora_c_data_make(path); /* where the app's app_dir() points */
   f_mount(NULL, "", 0);
 
+  ui_sound_loading_stop(); /* its memory is the app's now */
   ui3d_off();   /* apps start in 2D and run their own 3D */
   gpu_show_a(); /* the app draws to framebuffer A */
   if (system) {
@@ -4605,8 +4632,10 @@ static void music_player_screen(void) {
       audio_stop(); /* free the buffer before overwriting it */
       anim_list_jump(&mus_list, sel);
       music_paint(L(STR_LOADING), 1);
+      ui_sound_loading_start(0);
       u32 rate = 8000, depth = 16;
       int n = load_track(sel, &rate, &depth);
+      ui_sound_loading_stop();
       if (n > 0) {
         audio_play_pcm((u32)n, rate, depth);
         playing = 1;
@@ -4926,7 +4955,9 @@ void os_main(void) {
   int loaded = user_config_load(&g_cfg);
   if (!loaded || !g_cfg.setup_done) {
     anim_transition(ANIM_FADE, ANIM_BOTH); /* from whatever the boot left */
+    ui_sound_song_start(UI_SONG_SETUP, 0);
     setup_run(&g_cfg, &setup_wifi);
+    ui_sound_song_stop();
     user_config_save(&g_cfg);
   }
 

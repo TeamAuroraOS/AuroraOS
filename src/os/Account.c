@@ -354,6 +354,7 @@ static void ac_busy(const char *title, const char *line) {
               COLOR_HM_BG_BOT, &ui_small);
   ac_tick = ac_spin;
   ac_spin(0);
+  ui_sound_loading_start(0);
 }
 
 /* The joined network the core keeps up, joined first when it is not. 0, with
@@ -445,6 +446,7 @@ static void ac_countdown(const AcCode *c) {
 static void ac_code_top(const AcCode *c, int create) {
   const int sh = TOP_SCREEN_HEIGHT, cx = TOP_SCREEN_WIDTH / 2;
   const int bw = 220, bh = 50, bx = cx - bw / 2, by = 104;
+  ui_sound_loading_stop();
   ac_top_base();
   ui_text_mid_fit(VRAM_TOP_LA, cx, 28, sh,
                   L(create ? STR_AC_CREATE_AT : STR_AC_GO_TO),
@@ -781,6 +783,7 @@ void account_screen(const char *owner) {
         slid = 0;
       }
       wifi_direct_off();
+      ui_sound_loading_stop();
       if (slid)
         anim_transition(ANIM_POP, ANIM_BOTH);
       if ((ac_token[0] != 0) != linked)

@@ -121,6 +121,8 @@ void wifi11_net(uint32_t op);
 void wifi11_tick(void);
 /* A TCP_BG connection or the UDP port is up. */
 int wifi11_background(void);
+int wifi11_idle_due(void);
+void wifi11_idle(void);
 
 void gpu11_run(void);
 /* Leaves framebuffer A on screen, for whatever runs on the panels next. */

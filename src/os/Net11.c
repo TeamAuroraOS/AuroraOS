@@ -86,7 +86,7 @@ static void ip(uint8_t *f, uint32_t proto, uint32_t src, uint32_t dst,
 
 static const uint8_t bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
-uint32_t net_dhcp(NetState *n, uint8_t *f, int request) {
+uint32_t net_dhcp(NetState *n, uint8_t *f, int kind, int unicast) {
   uint8_t *u = f + 14 + 20, *b = u + 8, *o = b + 240;
   zero(f, 14u + 20u + 8u + BOOTP_LEN);
   eth(f, bcast, n->mac, ETH_IP);
@@ -95,19 +95,22 @@ uint32_t net_dhcp(NetState *n, uint8_t *f, int request) {
   b[1] = 1; /* Ethernet */
   b[2] = 6;
   put32(b + 4, n->xid);
-  put16(b + 10, 0x8000); /* broadcast: no address yet to receive unicast */
+  if (!unicast)
+    put16(b + 10, 0x8000); /* broadcast: no address yet to receive unicast */
+  if (kind == NET_DHCP_RENEW)
+    put32(b + 12, n->ip);
   copy(b + 28, n->mac, 6);
   put32(b + 236, 0x63825363); /* magic cookie */
 
   *o++ = 53; /* message type */
   *o++ = 1;
-  *o++ = request ? 3 : 1;
+  *o++ = kind == NET_DHCP_DISCOVER ? 1 : 3;
   *o++ = 61; /* client identifier: hardware type, MAC */
   *o++ = 7;
   *o++ = 1;
   copy(o, n->mac, 6);
   o += 6;
-  if (request) {
+  if (kind == NET_DHCP_REQUEST) {
     *o++ = 50; /* requested address */
     *o++ = 4;
     put32(o, n->offered);
@@ -133,7 +136,8 @@ uint32_t net_dhcp(NetState *n, uint8_t *f, int request) {
   put16(u + 2, 67);
   put16(u + 4, 8u + BOOTP_LEN);
   put16(u + 6, 0); /* no UDP checksum, which IPv4 allows */
-  ip(f, IP_UDP, 0, 0xFFFFFFFFu, 8u + BOOTP_LEN);
+  ip(f, IP_UDP, kind == NET_DHCP_RENEW ? n->ip : 0u, 0xFFFFFFFFu,
+     8u + BOOTP_LEN);
   return 14u + 20u + 8u + BOOTP_LEN;
 }
 
@@ -315,6 +319,12 @@ void net_tcp_open(NetState *n, uint32_t ip_, uint16_t lport, uint16_t rport,
   n->tcp_iss = iss;
   n->snd_una = iss;
   n->snd_nxt = iss + 1u; /* the SYN takes a sequence number */
+  n->snd_max = n->snd_nxt;
+  n->tcp_dup = 0;
+  for (uint32_t i = 0; i < NET_TCP_AHEAD; i++)
+    n->tcp_ahead[i].from = n->tcp_ahead[i].to = 0;
+  n->tcp_fin_seq = 0;
+  n->tcp_fin_ahead = 0;
   n->rcv_nxt = 0;
   n->tcp_mss = 536; /* until the server says otherwise */
   n->tcp_wnd = 0;
@@ -344,6 +354,9 @@ uint32_t net_tcp_seg(NetState *n, uint8_t *f, const uint8_t *dmac,
   if (len > NET_TCP_SEG)
     len = NET_TCP_SEG;
   n->tcp_wnd_sent = net_tcp_window(n);
+  uint32_t past = seq + len + (flags & (NET_TCP_SYN | NET_TCP_FIN) ? 1u : 0u);
+  if ((int32_t)(past - n->snd_max) > 0)
+    n->snd_max = past;
   eth(f, dmac, n->mac, ETH_IP);
   put16(t, n->tcp_lport);
   put16(t + 2, n->tcp_rport);
@@ -380,6 +393,62 @@ static uint32_t tcp_mss_opt(const uint8_t *o, uint32_t len) {
     i += o[i + 1];
   }
   return 536;
+}
+
+static void tcp_put(NetState *n, uint32_t ahead, const uint8_t *d,
+                    uint32_t len) {
+  uint32_t pos = n->tcp_rx_pos + ahead;
+  if (pos >= n->tcp_rx_cap)
+    pos -= n->tcp_rx_cap;
+  uint32_t first = n->tcp_rx_cap - pos;
+  if (first > len)
+    first = len;
+  copy(n->tcp_rx + pos, d, first);
+  copy(n->tcp_rx, d + first, len - first);
+}
+
+static void tcp_advance(NetState *n, uint32_t len) {
+  n->tcp_rx_pos += len;
+  if (n->tcp_rx_pos >= n->tcp_rx_cap)
+    n->tcp_rx_pos -= n->tcp_rx_cap;
+  n->tcp_rx_len += len;
+  n->rcv_nxt += len;
+}
+
+static int tcp_ahead_add(NetState *n, uint32_t from, uint32_t to) {
+  uint32_t slot = NET_TCP_AHEAD;
+  for (uint32_t i = 0; i < NET_TCP_AHEAD; i++) {
+    uint32_t a = n->tcp_ahead[i].from, b = n->tcp_ahead[i].to;
+    if (a == b || (int32_t)(a - to) > 0 || (int32_t)(from - b) > 0)
+      continue;
+    if ((int32_t)(a - from) < 0)
+      from = a;
+    if ((int32_t)(b - to) > 0)
+      to = b;
+    n->tcp_ahead[i].from = n->tcp_ahead[i].to = 0;
+    i = (uint32_t)-1;
+  }
+  for (uint32_t i = 0; i < NET_TCP_AHEAD && slot == NET_TCP_AHEAD; i++)
+    if (n->tcp_ahead[i].from == n->tcp_ahead[i].to)
+      slot = i;
+  if (slot == NET_TCP_AHEAD)
+    return 0;
+  n->tcp_ahead[slot].from = from;
+  n->tcp_ahead[slot].to = to;
+  return 1;
+}
+
+static void tcp_ahead_take(NetState *n) {
+  for (uint32_t i = 0; i < NET_TCP_AHEAD; i++) {
+    uint32_t a = n->tcp_ahead[i].from, b = n->tcp_ahead[i].to;
+    if (a == b || (int32_t)(a - n->rcv_nxt) > 0)
+      continue;
+    n->tcp_ahead[i].from = n->tcp_ahead[i].to = 0;
+    if ((int32_t)(b - n->rcv_nxt) > 0) {
+      tcp_advance(n, b - n->rcv_nxt);
+      i = (uint32_t)-1;
+    }
+  }
 }
 
 /* A segment of our connection at `t`, `len` bytes, checksum still to check.
@@ -446,9 +515,16 @@ static int tcp_rx(NetState *n, const uint8_t *f, const uint8_t *t,
   if (n->tcp_state != NET_TCP_OPEN)
     return NET_RX_OTHER;
 
-  if ((fl & NET_TCP_ACK) && ack - n->snd_una <= n->snd_nxt - n->snd_una) {
+  if ((fl & NET_TCP_ACK) && ack - n->snd_una <= n->snd_max - n->snd_una) {
+    if (ack != n->snd_una)
+      n->tcp_dup = 0;
+    else if (!dl && !(fl & (NET_TCP_FIN | NET_TCP_SYN)) &&
+             n->snd_nxt != n->snd_una && wnd == n->tcp_wnd)
+      n->tcp_dup++;
     n->snd_una = ack;
     n->tcp_wnd = wnd;
+    if ((int32_t)(ack - n->snd_nxt) > 0)
+      n->snd_nxt = ack;
   }
   if (fl & NET_TCP_SYN) { /* the SYN-ACK again: our ACK of it was lost */
     *reply_len = net_tcp_seg(n, reply, f + 6, NET_TCP_ACK, n->snd_nxt, 0, 0);
@@ -464,19 +540,21 @@ static int tcp_rx(NetState *n, const uint8_t *f, const uint8_t *t,
     dl -= behind;
     seq = n->rcv_nxt;
   }
-  if (seq == n->rcv_nxt && !n->tcp_fin) {
-    uint32_t room = tcp_room(n), take = dl < room ? dl : room;
-    uint32_t first = n->tcp_rx_cap - n->tcp_rx_pos;
-    if (first > take)
-      first = take;
-    copy(n->tcp_rx + n->tcp_rx_pos, d, first);
-    copy(n->tcp_rx, d + first, take - first);
-    n->tcp_rx_pos += take;
-    if (n->tcp_rx_pos >= n->tcp_rx_cap)
-      n->tcp_rx_pos -= n->tcp_rx_cap;
-    n->tcp_rx_len += take;
-    n->rcv_nxt += take;
-    if ((fl & NET_TCP_FIN) && take == dl) {
+  uint32_t ahead = seq - n->rcv_nxt, room = tcp_room(n);
+  if (!n->tcp_fin && ahead <= room) {
+    uint32_t take = dl < room - ahead ? dl : room - ahead;
+    tcp_put(n, ahead, d, take);
+    int kept = 1;
+    if (!ahead)
+      tcp_advance(n, take);
+    else if (take)
+      kept = tcp_ahead_add(n, seq, seq + take);
+    if ((fl & NET_TCP_FIN) && take == dl && kept) {
+      n->tcp_fin_ahead = 1;
+      n->tcp_fin_seq = seq + dl;
+    }
+    tcp_ahead_take(n);
+    if (n->tcp_fin_ahead && n->tcp_fin_seq == n->rcv_nxt) {
       n->rcv_nxt++;
       n->tcp_fin = 1;
     }
@@ -613,10 +691,14 @@ int net_rx(NetState *n, const uint8_t *f, uint32_t len, uint8_t *reply,
       return NET_RX_OFFER;
     }
     if (d.type == 5) {
-      n->ip = yi;
-      n->mask = d.mask;
-      n->gw = d.gw;
-      n->dns = d.dns;
+      if (yi)
+        n->ip = yi;
+      if (d.mask)
+        n->mask = d.mask;
+      if (d.gw)
+        n->gw = d.gw;
+      if (d.dns)
+        n->dns = d.dns;
       n->lease = d.lease;
       if (d.server)
         n->server = d.server;

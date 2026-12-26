@@ -16,7 +16,10 @@ import png_read
 import dspadpcm
 import argparse
 import array
+import hashlib
+import inspect
 import math
+import multiprocessing
 import os
 import struct
 import sys
@@ -106,6 +109,12 @@ PEOPLE = [
     ('PERSON_LEWECK',    'people/leweck.png',    40),
 ]
 
+# Faces added since Beta 8, appended after every other image so that the ids
+# before them do not move.
+PEOPLE_LATE = [
+    ('PERSON_CRACKY',    'people/cracky.png',    40),
+]
+
 # (asset id, ttf, pixel size). Each atlas covers U+0020..U+00FF (Latin-1). The
 # C1 controls and anything the font lacks become empty entries rather than the
 # missing-glyph box.
@@ -119,9 +128,10 @@ FONTS = [
 
 WALLPAPER = ('WALLPAPER', 'background.png', 400, 240)
 
-# (sound id, source WAV, which digital silence to drop). The two songs loop, and
-# their 17 ms of leading silence would put every pass off the beat. The menu
-# sounds come as 3.2 s files that are mostly silence.
+# (sound id, source WAV, which digital silence to drop). The Home Menu's and
+# aShop's songs loop, and their 17 ms of leading silence would put every pass off
+# the beat. The menu sounds come as 3.2 s files that are mostly silence, and
+# Aurora-SETUP.wav ends in 5 s of it.
 TRIM_NONE, TRIM_LEAD, TRIM_BOTH = 0, 1, 2
 SOUNDS = [
     ('STARTUP', 'startup.wav',     TRIM_NONE),
@@ -131,6 +141,10 @@ SOUNDS = [
     ('BACK',    'back.wav',        TRIM_BOTH),
     ('MOVE',    'move.wav',        TRIM_BOTH),
     ('HOME',    'Aurora-HOME.wav', TRIM_LEAD),
+    ('FILES',    'Aurora-FILES.wav',    TRIM_BOTH),
+    ('SETTINGS', 'Aurora-SETTINGS.wav', TRIM_BOTH),
+    ('SETUP',    'Aurora-SETUP.wav',    TRIM_BOTH),
+    ('LOADING',  'Aurora-LOADING.wav',  TRIM_BOTH),
 ]
 SND_DSPADPCM = 0
 
@@ -175,6 +189,42 @@ def read_sound(path, trim):
     if clipped:
         note += ', %d samples clipped' % clipped
     return x, note
+
+
+def pack_sound(job):
+    """(sample count, payload, description) of one sound. Encoding a minute of
+    music takes minutes, so the result is kept in `cache` under a hash of the
+    source and of the code that makes it."""
+    path, trim, cache = job
+    h = hashlib.sha256(repr((trim, CSND_CLOCK, CSND_RATE)).encode())
+    for code in (inspect.getsource(read_sound), inspect.getsource(pack_sound),
+                 inspect.getsource(dspadpcm)):
+        h.update(code.encode())
+    with open(path, 'rb') as f:
+        h.update(f.read())
+    kept = os.path.join(cache, h.hexdigest())
+    if os.path.exists(kept):
+        with open(kept, 'rb') as f:
+            n, note_len = struct.unpack('<II', f.read(8))
+            note = f.read(note_len).decode()
+            return n, f.read(), note
+
+    x, note = read_sound(path, trim)
+    coefs = dspadpcm.design(x)
+    frames = dspadpcm.encode(x, coefs)
+    dec = dspadpcm.decode(coefs, frames, len(x))
+    assert len(dec) == len(x), 'DSP-ADPCM round-trip failed: ' + path
+    err = sum((p - q) * (p - q) for p, q in zip(x, dec))
+    snr = 10 * math.log10(sum(p * p for p in x) / err) if err else 99.0
+    payload = struct.pack('<16h', *coefs) + frames
+    note += ' -> %d samples, %d bytes, %.1f dB' % (len(x), len(payload), snr)
+
+    os.makedirs(cache, exist_ok=True)
+    part = '%s.%d' % (kept, os.getpid())
+    with open(part, 'wb') as f:
+        f.write(struct.pack('<II', len(x), len(note)) + note.encode() + payload)
+    os.replace(part, kept)
+    return len(x), payload, note
 
 
 def area_alpha(w, h, px, nw, nh):
@@ -358,6 +408,7 @@ def main():
     ap.add_argument('--icons', default='icons')
     ap.add_argument('--fonts', default=os.path.join('assets', 'fonts'))
     ap.add_argument('--audio', default=os.path.join('assets', 'audio'))
+    ap.add_argument('--cache', default=os.path.join('build', 'sounds'))
     ap.add_argument('-v', '--verbose', action='store_true')
     a = ap.parse_args()
 
@@ -400,12 +451,15 @@ def main():
         if a.verbose:
             print('  art   %-24s %dx%d -> %dx%d' % (fn, w, h, aw, ah))
 
-    for name, fn, sz in PEOPLE:
-        w, h, px = png_read.read(os.path.join(a.icons, fn))
-        rgba = round_corners(area_rgba(w, h, px, sz, sz), sz, 0.5)
-        entries.append(('%s_%d' % (name, sz), T_RGBA, sz, sz, rgba))
-        if a.verbose:
-            print('  face  %-24s %dx%d' % (fn, w, h))
+    def add_faces(people):
+        for name, fn, sz in people:
+            w, h, px = png_read.read(os.path.join(a.icons, fn))
+            rgba = round_corners(area_rgba(w, h, px, sz, sz), sz, 0.5)
+            entries.append(('%s_%d' % (name, sz), T_RGBA, sz, sz, rgba))
+            if a.verbose:
+                print('  face  %-24s %dx%d' % (fn, w, h))
+
+    add_faces(PEOPLE)
 
     name, fn, ww, wh = WALLPAPER
     w, h, px = png_read.read(os.path.join(a.icons, fn))
@@ -439,6 +493,8 @@ def main():
         entries.append(('ICON_SHOP_BAR_%d' % sz, T_ALPHA8, sz, sz,
                         area_alpha(w, h, px, sz, sz)))
 
+    add_faces(PEOPLE_LATE)
+
     ids = [e[0] for e in entries]
     hdr = struct.calcsize('<8I')
     esz = struct.calcsize('<IHHHHIII')
@@ -463,22 +519,16 @@ def main():
     ssz = struct.calcsize('<6I')
     sound_table = b''
     sound_blob = bytearray()
-    for i, (name, fn, trim) in enumerate(SOUNDS):
-        x, note = read_sound(os.path.join(a.audio, fn), trim)
-        coefs = dspadpcm.design(x)
-        frames = dspadpcm.encode(x, coefs)
-        dec = dspadpcm.decode(coefs, frames, len(x))
-        assert len(dec) == len(x), 'DSP-ADPCM round-trip failed: ' + name
-        payload = struct.pack('<16h', *coefs) + frames
-        sound_table += struct.pack('<6I', i, SND_DSPADPCM, CSND_RATE, len(x),
+    jobs = [(os.path.join(a.audio, fn), trim, a.cache) for _, fn, trim in SOUNDS]
+    with multiprocessing.Pool(min(len(jobs), os.cpu_count() or 1)) as pool:
+        packed = pool.map(pack_sound, jobs, chunksize=1)
+    for i, (samples, payload, note) in enumerate(packed):
+        sound_table += struct.pack('<6I', i, SND_DSPADPCM, CSND_RATE, samples,
                                    sound_off + ssz * len(SOUNDS) + len(sound_blob),
                                    len(payload))
         sound_blob += payload
         if a.verbose:
-            err = sum((p - q) * (p - q) for p, q in zip(x, dec))
-            snr = 10 * math.log10(sum(p * p for p in x) / err) if err else 99.0
-            print('  sound %-24s %s -> %d samples, %d bytes, %.1f dB' %
-                  (fn, note, len(x), len(payload), snr))
+            print('  sound %-24s %s' % (SOUNDS[i][1], note))
 
     out = struct.pack('<8I', 0x4B415041, PAK_VERSION, len(entries), data_off,
                       arena, sound_off, len(SOUNDS), 0) + table + bytes(blob)

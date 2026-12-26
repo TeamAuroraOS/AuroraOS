@@ -195,9 +195,10 @@
 #define ASSET_ICON_FOLDER_BAR_64         189u
 #define ASSET_ICON_SHOP_BAR_16           190u
 #define ASSET_ICON_SHOP_BAR_64           191u
+#define ASSET_PERSON_CRACKY_40           192u
 
-#define ASSET_COUNT 192u
-#define ASSET_ARENA_NEEDED 744448u
+#define ASSET_COUNT 193u
+#define ASSET_ARENA_NEEDED 750848u
 #define ASSET_MAX_CSIZE 72035u
 
 #define ASSET_SOUND_STARTUP              0u
@@ -207,7 +208,11 @@
 #define ASSET_SOUND_BACK                 4u
 #define ASSET_SOUND_MOVE                 5u
 #define ASSET_SOUND_HOME                 6u
+#define ASSET_SOUND_FILES                7u
+#define ASSET_SOUND_SETTINGS             8u
+#define ASSET_SOUND_SETUP                9u
+#define ASSET_SOUND_LOADING              10u
 
-#define ASSET_SOUND_COUNT 7u
+#define ASSET_SOUND_COUNT 11u
 
 #endif

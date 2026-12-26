@@ -631,7 +631,7 @@ Units can be named with or without their suffix (`audio` or `audio.service`):
 | `audio.service` | the core answers and is not parked | playing or idle |
 | `touch.service` | the core answers | default or custom calibration |
 | `gpu.service` | the GPU driver is up | jobs done |
-| `wifi.service` | the console is joined to a network | its address, and the Wi-Fi bus clock of the last network operation (`byte reads` when the faster reads were given up; docs/wifi.md *The bus in network operations*). `systemctl status wifi` adds `Chip:`, the send credits left and the bus commands that failed, and, once the core has had to end a session, `Lost:`, how many times and why the last one ended (docs/wifi.md *When a session stops working*) |
+| `wifi.service` | the console is joined to a network | its address, and the Wi-Fi bus clock of the last network operation (`byte reads` when the faster reads were given up; docs/wifi.md *The bus in network operations*). `systemctl status wifi` adds `Chip:`, the send credits left and the bus commands that failed, and, once the core has had to end a session, `Lost:`, how many times and why the last one ended (docs/wifi.md *When a session stops working*). From core 168 it starts with how the chip came up: `Board:` (ROM, firmware and region), `Start:` (how long it took to answer, the tries, and the step and command it stopped at if it failed), `Scan:` (channels 1-13, or 1-11 and why, and the networks seen) and, after a failed join, `Join:` with the reason |
 | `sdcard.mount` | a card is mounted | free and total space |
 | `power.service` | the MCU answers | battery level, and whether it is charging |
 
@@ -680,7 +680,7 @@ uname [-a] [-s] [-n] [-r] [-m] [-o]
 |--------|--------|
 | `-s` | `AuroraOS` (the default) |
 | `-n` | the host, `n3ds` or `o3ds` |
-| `-r` | the version, for example `Beta 9 v0.1.8-Pulsar` |
+| `-r` | the version, for example `Beta 10 v0.1.9-Quasar` |
 | `-m` | `armv5tel`, the ARM9 |
 | `-o` | `AuroraOS` |
 | `-a` | all of the above, in that order |
@@ -696,7 +696,7 @@ whole story.
 
 * `check` (the default) joins the saved network if needed, as
   [`ping`](#ping) does, asks `update.aurora3ds.xyz` about the newest release
-  and prints `AuroraOS Beta 9 v0.1.8-Pulsar is up to date.`, or the
+  and prints `AuroraOS Beta 10 v0.1.9-Quasar is up to date.`, or the
   release's name, size and date, then its notes.
 * `install` checks the same way, then needs 20% battery or the charger,
   downloads the updater (`Downloading the updater: 120K of 251K` below the
@@ -708,8 +708,8 @@ whole story.
 
 ```
 Nick@n3ds:/$ update
-Beta 9 v0.1.8 is available: 2.4M, released 2026-12-01.
-  Beta 9
+Beta 10 v0.1.9 is available: 9.5M, released 2026-12-27.
+  Beta 10
   New Features:
   ...
 update install downloads the updater and starts it.

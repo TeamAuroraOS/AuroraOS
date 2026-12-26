@@ -263,6 +263,10 @@ static ssize_t tcp_send(Sock *s, const void *buf, size_t n, int flags) {
 
 static bool online(void) { return appnet_ip() || appnet_join(); }
 
+static bool rejoined(void) {
+  return appnet_last_status() == WIFI_NETS_NOLINK && appnet_join();
+}
+
 /* The core's UDP port for s, `port` 0 for one the core picks. 0 or an
  * errno. */
 static int udp_bind_port(Sock *s, u32 port) {
@@ -275,7 +279,7 @@ static int udp_bind_port(Sock *s, u32 port) {
     return EBUSY;
   if (!online())
     e = ENETDOWN;
-  else if (!appnet_udp_bind(port))
+  else if (!appnet_udp_bind(port) && !(rejoined() && appnet_udp_bind(port)))
     e = appnet_last_status() == WIFI_NETS_TOOBIG
             ? EADDRNOTAVAIL
             : nets_errno(appnet_last_status(), false);
@@ -548,7 +552,8 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return fail(EBUSY);
   if (!online())
     e = ENETDOWN;
-  else if (!appnet_tcp_open(ip, port, CONNECT_MS))
+  else if (!appnet_tcp_open(ip, port, CONNECT_MS) &&
+           !(rejoined() && appnet_tcp_open(ip, port, CONNECT_MS)))
     e = nets_errno(appnet_last_status(), true);
   else
     e = 0;
@@ -598,7 +603,9 @@ static int listener_arm(Sock *s) {
   for (int i = 0; i < APP_SOCK_COUNT; i++) if (g_s[i].holds) return EBUSY;
   settle();
   if (!app_net_begin()) return EBUSY;
-  int e = !online() ? ENETDOWN : !appnet_tcp_listen(s->local_port) ? EIO : 0;
+  int e = !online() ? ENETDOWN
+          : !appnet_tcp_listen(s->local_port) &&
+                  !(rejoined() && appnet_tcp_listen(s->local_port)) ? EIO : 0;
   app_net_end();
   if (!e) s->holds = 1;
   return e;

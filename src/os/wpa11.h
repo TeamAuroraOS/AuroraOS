@@ -27,6 +27,7 @@ typedef struct {
   uint8_t gtk_rsc[8];
   int ptk_ready;    /* message 4 is out: the TK waits to be installed */
   int gtk_ready;
+  int ptk_in, gtk_in;
   uint32_t m1, m3, g1, bad_mic; /* frames taken */
 } WpaState;
 
@@ -49,6 +50,7 @@ void wpa_begin(WpaState *s, const uint8_t pmk[32], const uint8_t spa[6],
 /* One received frame. `info` gets its key information field. */
 int wpa_rx(WpaState *s, const uint8_t *f, uint32_t len, uint8_t *out,
            uint32_t *out_len, uint32_t *info);
+void wpa_relinked(WpaState *s);
 void wpa_end(WpaState *s); /* wipes the keys */
 
 #endif

@@ -2276,6 +2276,7 @@ static int sync(void) {
   why[0] = 0;
   r.status = 0;
   busy(L(STR_ST_CONNECTING));
+  ui_sound_loading_start(mounted);
   if (online(spin)) {
     /* c=1: this OS runs apps in C, which older ones are not offered */
     got = fetch("/v1/store/catalog?c=1", cat, CAT_MAX, &len,
@@ -2403,12 +2404,21 @@ static void notice(const char *title, const char *line) {
   settle();
 }
 
+/* What sync() and the drawing of the catalogue played gives way to aShop's
+ * music. */
+static void music_back(void) {
+  ui_sound_loading_stop();
+  ui_sound_shop_start();
+}
+
 /* Options: the catalogue again from aShop. 0 when aShop has to close, the
  * console having been unlinked. */
 static int refresh(void) {
   int res;
   anim_transition(ANIM_FADE, ANIM_BOTH);
   res = sync();
+  if (res != SYNC_OK)
+    music_back();
   if (res == SYNC_UNLINKED) {
     notice(L(STR_AC_REVOKED), L(STR_AC_REVOKED2));
     return 0;
@@ -2419,6 +2429,8 @@ static int refresh(void) {
   states_update();
   status_update();
   art_all();
+  if (res == SYNC_OK)
+    music_back();
   m_sel = first_section();
   anim_jump(&m_scroll, m_sel * TILE_STEP);
   anim_transition(ANIM_FADE, ANIM_BOTH);
@@ -2583,15 +2595,20 @@ int store_screen(const char *owner) {
   } else {
     anim_transition(ANIM_PUSH, ANIM_BOTH);
   }
-  if (mounted)
-    ui_sound_shop_start();
   bar_draw(0);
+  busy(L(STR_ST_CONNECTING));
+  ui_sound_loading_start(mounted);
+  if (mounted)
+    ui_sound_shop_load();
   res = sync();
+  if (res != SYNC_OK)
+    music_back();
   if (res == SYNC_OK) {
     records_load();
     states_update();
     status_update();
     art_all();
+    music_back();
     anim_transition(ANIM_FADE, ANIM_BOTH);
     main_screen();
   } else if (res == SYNC_UNLINKED) {

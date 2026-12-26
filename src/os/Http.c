@@ -165,9 +165,9 @@ int http_online(void) {
   return 0;
 }
 
-int http_call(const char *method, const char *path, const char *token,
-              const char *extra, const char *form, char *buf, u32 max,
-              HttpReply *r, void (*tick)(u32 ms)) {
+static int call_once(const char *method, const char *path, const char *token,
+                     const char *extra, const char *form, char *buf, u32 max,
+                     HttpReply *r, void (*tick)(u32 ms)) {
   WifiNetResult nr;
   u32 got = 0;
   r->net = WIFI_NETS_OK;
@@ -200,6 +200,16 @@ int http_call(const char *method, const char *path, const char *token,
   else if (r->stage <= WIFI_HTTP_CONNECT)
     host_ip = 0; /* Cloudflare's addresses can change: look it up again */
   return r->status;
+}
+
+int http_call(const char *method, const char *path, const char *token,
+              const char *extra, const char *form, char *buf, u32 max,
+              HttpReply *r, void (*tick)(u32 ms)) {
+  int st = call_once(method, path, token, extra, form, buf, max, r, tick);
+  if (!st && r->net == WIFI_NETS_NOLINK && r->stage <= WIFI_HTTP_CONNECT &&
+      http_online())
+    st = call_once(method, path, token, extra, form, buf, max, r, tick);
+  return st;
 }
 
 void http_why(const HttpReply *r, char *out) {

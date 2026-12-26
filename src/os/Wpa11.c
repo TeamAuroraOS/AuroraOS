@@ -68,6 +68,11 @@ void wpa_begin(WpaState *s, const uint8_t pmk[32], const uint8_t spa[6],
 
 void wpa_end(WpaState *s) { crypto_wipe(s, sizeof(*s)); }
 
+void wpa_relinked(WpaState *s) {
+  s->have_replay = 0;
+  s->ptk_in = s->gtk_in = 0;
+}
+
 /* PTK = PRF-384(PMK, "Pairwise key expansion", min(AA, SPA) || max(AA, SPA)
  * || min(ANonce, SNonce) || max(ANonce, SNonce)). */
 static void wpa_ptk(WpaState *s) {
@@ -140,6 +145,9 @@ static int wpa_gtk(WpaState *s, const uint8_t *d, uint32_t len) {
       uint32_t n = l - 6u;
       if (n > sizeof(s->gtk))
         return 0;
+      if (n != s->gtk_len || (v[4] & 3u) != s->gtk_idx ||
+          cmp(s->gtk, v + 6, n) != 0)
+        s->gtk_in = 0;
       copy(s->gtk, v + 6, n);
       s->gtk_len = n;
       s->gtk_idx = v[4] & 3u;
@@ -170,6 +178,8 @@ int wpa_rx(WpaState *s, const uint8_t *f, uint32_t len, uint8_t *out,
     if (s->have_replay && cmp(e + E_RPLY, s->replay, 8) <= 0)
       return WPA_RX_BAD;
     copy(s->aa, f + 6, 6);
+    if (cmp(s->anonce, e + E_NONCE, 32) != 0)
+      s->ptk_in = 0;
     copy(s->anonce, e + E_NONCE, 32);
     wpa_ptk(s);
     s->m1++;
@@ -206,9 +216,9 @@ int wpa_rx(WpaState *s, const uint8_t *f, uint32_t len, uint8_t *out,
     s->m3++;
     if (got) {
       copy(s->gtk_rsc, e + E_RSC, 8);
-      s->gtk_ready = 1;
+      s->gtk_ready = !s->gtk_in;
     }
-    s->ptk_ready = 1;
+    s->ptk_ready = !s->ptk_in;
     *out_len = wpa_reply(s, e, 2u | KI_PAIR | KI_MIC | KI_SECURE, 0, 0, 0,
                          out);
     return WPA_RX_M3;
@@ -216,7 +226,7 @@ int wpa_rx(WpaState *s, const uint8_t *f, uint32_t len, uint8_t *out,
   if (!(ki & KI_PAIR) && got) { /* group message 1 */
     s->g1++;
     copy(s->gtk_rsc, e + E_RSC, 8);
-    s->gtk_ready = 1;
+    s->gtk_ready = !s->gtk_in;
     *out_len = wpa_reply(s, e, 2u | KI_MIC | KI_SECURE, 0, 0, 0, out);
     return WPA_RX_G1;
   }

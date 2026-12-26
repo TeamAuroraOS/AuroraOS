@@ -6,6 +6,8 @@
 
 #include <stdint.h>
 
+#define NET_TCP_AHEAD 4u
+
 /* The ARM11 core's IP stack, just enough to get an address, look up a name,
  * ping and make one short TCP exchange: DHCP, ARP, DNS, ICMP echo and a TCP
  * client. Frames in and out are Ethernet II; WiFi11.c converts them to and
@@ -32,17 +34,23 @@ typedef struct {
   uint32_t dns_rcode;
   /* One TCP connection at a time, ours to tcp_ip:tcp_rport. Our first data
    * byte is tcp_iss + 1. What the server sends goes into the ring tcp_rx in
-   * order; a segment that skips ahead is dropped and the server sends it
-   * again. tcp_rx_len counts every byte put in, tcp_rx_done those the reader
-   * took out (0 for a reply read once it is all in), so the free room is
-   * cap - (len - done). */
+   * order. tcp_rx_len counts every byte put in, tcp_rx_done those the reader
+   * took out (0 for a reply read once it is all in), so the free room is cap -
+   * (len - done). */
   uint32_t tcp_state; /* NET_TCP_* */
   uint32_t tcp_ip;
   uint8_t tcp_peer_mac[6];
   uint16_t tcp_lport, tcp_rport;
   uint32_t tcp_iss, snd_una, snd_nxt, rcv_nxt;
+  uint32_t snd_max;
+  uint32_t tcp_dup;
   uint32_t tcp_mss, tcp_wnd; /* the server's */
   int tcp_fin;               /* the server closed its side */
+  struct {
+    uint32_t from, to;
+  } tcp_ahead[NET_TCP_AHEAD];
+  uint32_t tcp_fin_seq;
+  int tcp_fin_ahead;
   uint8_t *tcp_rx;
   uint32_t tcp_rx_cap, tcp_rx_len, tcp_rx_done;
   uint32_t tcp_rx_pos;   /* where the next byte goes */
@@ -100,11 +108,18 @@ enum {
 #define NET_TCP_MSS 1200u
 /* The most window announced, whatever the reply buffer holds: what the chip
  * has been seen to keep while a frame takes 0.3 s to read. A larger burst can
- * overflow it, and a lost segment drops everything behind it. */
+ * overflow it, and a burst with more than NET_TCP_AHEAD holes in it is partly
+ * sent again. */
 #define NET_TCP_WND 8192u
 
+enum {
+  NET_DHCP_DISCOVER = 0,
+  NET_DHCP_REQUEST,
+  NET_DHCP_RENEW,
+};
+
 /* Each returns the frame length. */
-uint32_t net_dhcp(NetState *n, uint8_t *f, int request);
+uint32_t net_dhcp(NetState *n, uint8_t *f, int kind, int unicast);
 uint32_t net_arp_request(NetState *n, uint8_t *f, uint32_t ip);
 uint32_t net_ping(NetState *n, uint8_t *f, uint32_t dst, const uint8_t *dmac,
                   uint16_t seq);

@@ -691,6 +691,7 @@ static void up_busy(const char *title, const char *line) {
               COLOR_HM_BG_BOT, &ui_small);
   up_busy_line = line;
   up_spin(0);
+  ui_sound_loading_start(up_mounted);
 }
 
 static void up_wait(u32 ms) {
@@ -881,6 +882,7 @@ void update_screen(void (*launch)(const char *path),
       else
         up_restore(boot);
       wifi_direct_off();
+      ui_sound_loading_stop();
       if (row == UP_CHECK) /* text_view did its own */
         anim_transition(ANIM_POP, ANIM_BOTH);
       up_refresh_backup();

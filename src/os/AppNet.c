@@ -809,7 +809,10 @@ static int st_tcp_start(void) {
   return 1;
 }
 
-static int st_tcp_done(void) { return wifi_tcp_state() == WIFI_TCP_CLOSED; }
+static int st_tcp_done(void) {
+  u32 st = wifi_tcp_state();
+  return st == WIFI_TCP_CLOSED || st == WIFI_TCP_IDLE;
+}
 
 static void st_close(int graceful) {
   if (!g_st.open)
@@ -871,6 +874,14 @@ static int st_open(const Url *u) {
       err("the ARM11 core is busy", 0, 0);
       return 0;
     }
+    if (st_tcp_done()) {
+      net_err(ctrl->version >= AUDIO_UDP_VERSION &&
+                      wifi_tcp_state() == WIFI_TCP_CLOSED
+                  ? wifi_tcp_end_status()
+                  : io->status,
+              u->host);
+      return 0;
+    }
   }
   for (u32 i = 0; i <= len_of(u->host); i++)
     g_st.host[i] = u->host[i];
@@ -926,7 +937,7 @@ static int st_ended(void) {
       g_tls_err = e;
     return 1;
   }
-  return wifi_tcp_state() == WIFI_TCP_CLOSED;
+  return st_tcp_done();
 }
 
 /* The request to `u`, on the connection there is if it still suits. */
@@ -1429,6 +1440,8 @@ int appnet_download(const char *url, const char *headers, const char *path,
     st = appnet_http("GET", url, range, 0, 0, &r);
     if (!st) {
       if (g_transient && ++tries < 3) {
+        if (!appnet_join())
+          break;
         piece = piece / 2u < PIECE_MIN ? PIECE_MIN : piece / 2u;
         continue;
       }
@@ -1530,9 +1543,10 @@ int appnet_tcp_open_channel(u32 channel, u32 ip, u32 port, u32 timeout_ms) {
     }
   }
   g_busy = 0;
-  if (wifi_tcp_state() == WIFI_TCP_CLOSED) {
-    g_last_st = wifi_tcp_end_status();
+  if (wifi_tcp_state() == WIFI_TCP_CLOSED || wifi_tcp_state() == WIFI_TCP_IDLE) {
+    u32 st = wifi_tcp_state() == WIFI_TCP_IDLE ? io->status : appnet_tcp_status();
     wifi_tcp_select(0);
+    net_err(st, 0);
     return 0;
   }
   wifi_tcp_select(0);

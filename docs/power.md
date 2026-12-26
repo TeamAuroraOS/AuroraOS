@@ -433,9 +433,9 @@ while it is open and calls `f_getfree_step()` (added to `src/ff.c` and
 most four FAT sectors, so B and More Info answer at once; the count is cached
 in the mounted volume when it completes. Its **More Info** button opens a page laid out like
 the stock System Settings, with the version, a software-update line that says
-there is none, the eMMC CID and the device; the bottom screen credits the team
+updates are supported (Settings > System Update; [`update.md`](update.md)), the eMMC CID and the device; the bottom screen credits the team
 and LeweckBanana, who made the Home Menu's song, with their faces from the
-asset pack (`PEOPLE` in `tools/mkassets.py`).
+asset pack (`PEOPLE` and `PEOPLE_LATE` in `tools/mkassets.py`).
 
 Two of those rows are limited by what a bare-metal ARM9 can see:
 

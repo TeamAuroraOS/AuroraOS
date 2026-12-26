@@ -192,9 +192,9 @@ static const char *const T[STR_COUNT][LANG_COUNT] = {
     /* STR_SOFTWARE_UPDATE*/
     {"Software Update", "Actualizaci\u00F3n", "Mise \u00E0 jour",
      "Atualiza\u00E7\u00E3o de software"},
-    /* STR_UPDATE_NONE  */
-    {"Unsupported On This Version", "No disponible", "Non disponible",
-     "N\u00E3o suportado nesta vers\u00E3o"},
+    /* STR_UPDATE_SUPPORTED */
+    {"Supported On This Version", "Compatible con esta versi\u00F3n",
+     "Pris en charge par cette version", "Suportado nesta vers\u00E3o"},
     /* STR_EMMC_CID     */ {"eMMC CID", "eMMC CID", "eMMC CID",
      "eMMC CID"},
     /* STR_DEVICE       */ {"Device", "Dispositivo", "Appareil",
@@ -1484,6 +1484,8 @@ static const char *const T[STR_COUNT][LANG_COUNT] = {
                           "Musique du menu", "M\u00FAsica do menu"},
     /* STR_SHOP_MUSIC */ {"aShop music", "M\u00FAsica do menu",
                           "Musique d'aShop", "M\u00FAsica da aShop"},
+    /* STR_SYSTEM_MUSIC */ {"System music", "M\u00FAsica del sistema",
+                            "Musique du syst\u00E8me", "M\u00FAsica do sistema"},
     /* STR_MENU_SOUNDS */ {"Menu sounds", "Sonidos del men\u00FA",
                            "Sons des menus", "Sons do menu"},
     /* STR_AC_E_TLS     */

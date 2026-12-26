@@ -35,6 +35,7 @@ Thumbs.db
 # Songs as they were delivered: the build reads the WAVs made from them
 # (docs/assets.md "Sounds").
 assets/audio/*.m4a
+assets/audio/*.flac
 
 *.log
 *.tmp

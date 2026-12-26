@@ -7,6 +7,7 @@
 #include "fileview.h"
 #include "assets.h"
 #include "ui.h"
+#include "uisound.h"
 #include "anim.h"
 #include "container.h"
 #include "ff.h"
@@ -670,6 +671,7 @@ static void open_media(const FileEntry *e) {
   if (e->kind == FKIND_AUDIO) {
     if (ext_is(e->name, "wav")) {
       u32 ns = 0, rate = 0, depth = 0;
+      ui_sound_song_stop();
       WavResult r = wav_play(path, &ns, &rate, &depth);
       if (r == WAV_OK) {
         char d[48];
@@ -683,6 +685,7 @@ static void open_media(const FileEntry *e) {
       } else {
         files_message("WAV audio", wav_error(r));
       }
+      ui_sound_song_start(UI_SONG_FILES, 1);
       return;
     }
     if (!ext_is(e->name, "mp3")) {
@@ -1113,6 +1116,7 @@ static int files_run(void (*launch)(const char *path)) {
   read_dir();
   files_draw_top(sel);
   files_draw_bottom(sel);
+  ui_sound_song_start(UI_SONG_FILES, 1);
 
   while (1) {
     u32 k = get_keys_down();
@@ -1189,6 +1193,7 @@ static int files_run(void (*launch)(const char *path)) {
         f_mount(NULL, "", 0);
         launch(path); /* does not return on success */
         f_mount(&fs, "", 1);
+        ui_sound_song_start(UI_SONG_FILES, 1);
         files_redraw(sel);
       } else {
         open_media(e);
@@ -1220,6 +1225,7 @@ static int files_run(void (*launch)(const char *path)) {
     ui_idle();
   }
 
+  ui_sound_song_stop();
   f_mount(NULL, "", 0);
   return 1;
 }

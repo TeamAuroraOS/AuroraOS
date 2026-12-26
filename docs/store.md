@@ -30,7 +30,9 @@ the icon selected, the top screen shows its name and icon.
 - **No account linked:** "Aurora account required" with *Back* and *Link an
   account*. *Link an account* opens the same screen as Settings > Aurora
   Account; once the console is linked, aShop carries on.
-- **Linked:** "Connecting to aShop..." on the welcome screen, with a spinner.
+- **Linked:** "Connecting to aShop..." on the welcome screen, with a spinner
+  and the loading sound, which plays until the catalogue is drawn. aShop's music
+  starts then.
   The console joins the network saved in Settings > Wi-Fi when it is not on
   one, fetches the catalogue (or learns that its copy is current), then any
   icons it does not have yet ("Getting icons (1/2)"), and opens on the
@@ -270,7 +272,7 @@ A `401` deletes the token (`account_forget()`) and closes aShop; a `403`
 | `0x26E00000` | 2 MB | `STORE_ARENA_ADDR`: decoded banners, the bag and app icons, only while aShop is open |
 | `0x25100000` | 2 MB | the picture file being decoded, then the decoder's rows: the image viewer's buffers, idle while aShop is open |
 | `0x25700000`, `0x26100000` | | the decoder's own scratch, as for the image viewer |
-| `0x27DC0000`, `0x27E40000` | 256 KB, 1.75 MB | the chime and the music, decoded to 16-bit PCM when aShop opens (`src/os/UiSound.c`); the menu sounds sit between them at `0x27E00000` |
+| `0x27DC0000`, `0x27E40000` | 256 KB, 1.25 MB | the chime and the music, decoded to 16-bit PCM when aShop opens (`src/os/UiSound.c`); the menu sounds sit between them at `0x27E00000` |
 
 In the OS's `.bss`: the catalogue (96 KB), its JSON tokens (50 KB), the text
 pool (64 KB), an icon (16 KB) and the bar strip kept for scrolling (43 KB).
@@ -298,7 +300,7 @@ Replies are read in place in the core's buffer at `0x23200000`.
 | Drawing | `stripes`, `checker_floor`, `shade_round`, `buttons`, `tile`, `page_top`, `wrap`, `busy`, `spin` |
 | Screens | `main_screen`, `list_screen`, `page_screen`, `download_screen`, `search_screen`, `options_menu`, `notice` |
 | Download | `dl_start`, `dl_step`, `dl_finish`, `dl_close`, `dl_tick` |
-| Music and chime | `ui_sound_shop_start`/`chime`/`stop` in `src/os/UiSound.c`, called from `store_screen` and `dl_finish` |
+| Music and chime | `ui_sound_shop_load`/`start`/`chime`/`stop` in `src/os/UiSound.c`, called from `store_screen`, `refresh` (`music_back`) and `dl_finish` |
 | SHA-256 in pieces | `sha256_init`/`update`/`final` in `src/os/Nand.c` |
 
 `store_screen(owner)` returns how many apps it installed; `home_open()` in

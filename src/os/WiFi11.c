@@ -128,6 +128,14 @@ static int g_bmi_abort = 0;
 
 static void wifi_ms(uint32_t ms) { wifi_wait_us(ms * 1000u * WIFI_MS_STRETCH); }
 
+static void wifi_settle(uint32_t loops, uint32_t ms) {
+  uint32_t t0 = wifi_now();
+  for (volatile uint32_t d = 0; d < loops; d++)
+    ;
+  while (wifi_now() - t0 < ms * 1000u)
+    ;
+}
+
 /* The controller access about to be made, in its own cache line, so an access
  * that never returns leaves its position on screen. */
 static void wifi_hb(WifiShared *w, uint32_t step, uint16_t cmd, uint32_t arg) {
@@ -186,8 +194,11 @@ static void wifi_cmd(WifiShared *w, WifiCmd *e, uint16_t cmd16, uint32_t arg) {
 }
 
 static WifiCmd *wifi_logcmd(WifiShared *w, uint16_t cmd16, uint32_t arg) {
-  if (w->nlog >= WIFI_LOG_MAX)
-    return &w->log[WIFI_LOG_MAX - 1];
+  static WifiCmd spare;
+  if (w->nlog >= WIFI_LOG_MAX) {
+    wifi_cmd(w, &spare, cmd16, arg);
+    return &spare;
+  }
   WifiCmd *e = (WifiCmd *)&w->log[w->nlog];
   wifi_cmd(w, e, cmd16, arg);
   w->nlog++;
@@ -679,12 +690,10 @@ static void wifi_bringup(WifiShared *w, int cold) {
   w->gpio_before = MMIO16(WIFI_GPIO_WIFI);
   MMIO16(WIFI_GPIO_WIFI) = (uint16_t)(w->gpio_before & ~1u);
   dcache_clean();
-  for (volatile int d = 0; d < 2000000; d++)
-    ;
+  wifi_settle(2000000, 100);
   MMIO16(WIFI_GPIO_WIFI) = (uint16_t)((w->gpio_before & ~1u) | 1u);
   dcache_clean();
-  for (volatile int d = 0; d < 8000000; d++) /* generous boot-ROM settle */
-    ;
+  wifi_settle(8000000, 400); /* generous boot-ROM settle */
   w->gpio_after = MMIO16(WIFI_GPIO_WIFI);
 
   w->phase = WIFI_PH_REGS;
@@ -694,8 +703,7 @@ static void wifi_bringup(WifiShared *w, int cold) {
   w->phase = WIFI_PH_CLK;
   w->clk = WB16(WR_CLKCTL);
   dcache_clean();
-  for (volatile int d = 0; d < 300000; d++) /* >=74 SD clocks before CMD5 */
-    ;
+  wifi_settle(300000, 10); /* >=74 SD clocks before CMD5 */
 
   w->phase = WIFI_PH_CMD;
   dcache_clean();
@@ -705,12 +713,15 @@ static void wifi_bringup(WifiShared *w, int cold) {
   if (ocr == 0)
     ocr = 0x00FF8000u;
 
-  for (int i = 0; i < 4; i++) { /* until the OCR ready bit */
-    e = wifi_logcmd(w, WCMD5, ocr);
-    if (e->resp & 0x80000000u)
+  /* until the OCR ready bit */
+  e = wifi_logcmd(w, WCMD5, ocr);
+  w->ocr_polls = 1;
+  while (!(e->resp & 0x80000000u) && w->ocr_polls < 100u) {
+    if (w->ocr_polls >= 4u && e->ok != 1u)
       break;
-    for (volatile int d = 0; d < 200000; d++)
-      ;
+    wifi_settle(w->ocr_polls < 4u ? 200000 : 0, 10);
+    wifi_cmd(w, e, WCMD5, ocr);
+    w->ocr_polls++;
   }
 
   e = wifi_logcmd(w, WCMD3, 0);
@@ -741,12 +752,11 @@ static void wifi_bringup(WifiShared *w, int cold) {
   WifiCmd *e2 = wifi_logcmd(w, WCMD52, WCMD52_RD(0, 0x02));
   uint8_t ioe = (uint8_t)(e2->resp & 0xFFu);
   wifi_logcmd(w, WCMD52, WCMD52_WRR(0, 0x02, ioe | 0x02u));
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 50; i++) {
     wifi_cmd(w, &tmp, WCMD52, WCMD52_RD(0, 0x03));
     if (tmp.resp & 0x02u)
       break;
-    for (volatile int d = 0; d < 200000; d++)
-      ;
+    wifi_settle(i < 8 ? 200000 : 0, 10);
   }
   e2 = wifi_logcmd(w, WCMD52, WCMD52_RD(0, 0x03));
   w->ior = (uint8_t)(e2->resp & 0xFFu);
@@ -969,6 +979,10 @@ static const uint8_t bus_divs[] = {0x01, 0x02, 0x04, 0x08}; /* 16.8 to 2.1 MHz *
 static uint32_t g_bus_step; /* into bus_divs; BUS_DIVS: BUS_SLOW only */
 static int g_rx53_bad;
 
+#define BUS_CLIMB_MIN 256u
+#define BUS_CLIMB_MAX 16384u
+static uint32_t g_bus_good, g_bus_need = BUS_CLIMB_MIN;
+
 static uint32_t bus_div(void) { return WB16(WR_CLKCTL) & 0xFFu; }
 
 static int bus_fast(void) { return bus_div() != BUS_SLOW; }
@@ -984,6 +998,7 @@ static void bus_clock(uint32_t div) {
 static void wifi_bus_down(void) {
   if (g_bus_step < BUS_DIVS)
     g_bus_step++;
+  g_bus_good = 0;
   bus_clock(g_bus_step < BUS_DIVS ? bus_divs[g_bus_step] : BUS_SLOW);
 }
 
@@ -1066,9 +1081,11 @@ static uint32_t wifi_htc_recv(WifiShared *w, uint8_t *buf, uint32_t max,
       wifi_bus_down();
     else if (r53)
       g_rx53_bad = 1;
+    g_bus_good = 0;
     return 0;
   }
   g_rx_bad = 0;
+  g_bus_good++;
   w->htc_look = look;
   g_htc_got = 1;
   g_htc_rx_ep = frame[0];
@@ -1190,6 +1207,7 @@ static void wifi_htc_snapshot(WifiShared *w) {
 #define WMI_DISCONNECT_EVENTID     0x1003u
 #define WMI_BSSINFO_EVENTID        0x1004u
 #define WMI_CMDERROR_EVENTID       0x1005u
+#define WMI_REGDOMAIN_EVENTID      0x1006u
 #define WMI_SCAN_COMPLETE_EVENTID  0x100Au
 
 static void put16(uint8_t *p, uint32_t v) {
@@ -1217,6 +1235,10 @@ static void wifi_wmi_reset(WifiShared *w) {
   w->scan_status = 0;
   w->htc_credit = 0;
   w->bss_seen = 0;
+  w->fw_version = 0;
+  w->regdomain = 0;
+  w->scan_chans = 0;
+  w->chan_why = WIFI_CHAN_ALL;
   w->bss_count = 0;
   w->conn_stage = WIFI_CONN_NONE;
   w->conn_tries = 0;
@@ -1272,6 +1294,12 @@ static WifiBss g_spare;
  * own WMI_DISCONNECT, which only counts in g_disc. */
 static volatile int g_link;
 static volatile int g_disc;
+
+/* WPA2: the handshake state, from wpa_begin to the end of the join or the
+ * session; g_wpa_hit once message 3 has been answered. */
+static WpaState g_wpa;
+static int g_wpa_on;
+static volatile int g_wpa_hit;
 
 static void wifi_join_see(const WifiBss *b, uint32_t group) {
   if (!g_want_len || b->ssid_len != g_want_len)
@@ -1345,6 +1373,14 @@ static void wifi_bss(WifiShared *w, const uint8_t *p, uint32_t len) {
       break;
   }
   WifiBss *b = i < WIFI_BSS_MAX ? &w->bss[i] : &g_spare;
+  if (i == WIFI_BSS_MAX) {
+    uint32_t low = 0;
+    for (uint32_t k = 1; k < WIFI_BSS_MAX; k++)
+      if (w->bss[k].rssi < w->bss[low].rssi)
+        low = k;
+    if ((int16_t)(p[4] | (p[5] << 8)) > w->bss[low].rssi)
+      b = &w->bss[low];
+  }
   if (i == w->bss_count) {
     if (i < WIFI_BSS_MAX)
       w->bss_count++;
@@ -1398,6 +1434,8 @@ static void wifi_wmi_event(WifiShared *w, const uint8_t *p, uint32_t len) {
   } else if (id == WMI_CMDERROR_EVENTID && dl >= 3u) {
     w->wmi_cmderr = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
     w->wmi_errors++;
+  } else if (id == WMI_REGDOMAIN_EVENTID && dl >= 4u) {
+    w->regdomain = rd32le(d);
   } else if (id == WMI_SCAN_COMPLETE_EVENTID) {
     w->scan_status = dl >= 4u ? ((uint32_t)d[0] | ((uint32_t)d[1] << 8) |
                                  ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24))
@@ -1408,6 +1446,8 @@ static void wifi_wmi_event(WifiShared *w, const uint8_t *p, uint32_t len) {
     for (uint32_t k = 0; k < 6; k++)
       w->conn_bssid[k] = d[2 + k];
     g_link = 1;
+    if (g_wpa_on)
+      wpa_relinked(&g_wpa);
   } else if (id == WMI_DISCONNECT_EVENTID && dl >= 9u) {
     /* 802.11 status or reason, BSSID, the firmware's reason */
     uint32_t reason = d[8];
@@ -1482,10 +1522,13 @@ static int wifi_wmi_send(WifiShared *w, uint32_t cmd, const uint8_t *payload,
   put16(b, cmd);
   for (uint32_t i = 0; i < len; i++)
     b[2 + i] = payload[i];
+  int fast = g_net_bus && bus_fast();
   int r = wifi_htc_send(w, (uint8_t)w->htc_ep, w->htc_credit <= 2u ? 0x01u : 0u,
                         b, 2u + len, style);
   if (r == 0)
     w->htc_credit--;
+  else if (fast)
+    wifi_bus_down();
   dcache_clean();
   return r;
 }
@@ -1497,9 +1540,44 @@ static int wifi_wmi_send(WifiShared *w, uint32_t cmd, const uint8_t *payload,
 static const uint16_t chans[13] = {2412, 2417, 2422, 2427, 2432, 2437, 2442,
                                    2447, 2452, 2457, 2462, 2467, 2472};
 
-static void wifi_wmi_scan(WifiShared *w, int style, int passive) {
+#define CHANS_ALL 13u
+#define CHANS_US  11u
+static uint32_t g_nch = CHANS_ALL;
+
+static int wifi_wmi_refused(const WifiShared *w, uint32_t cmd, uint32_t errs) {
+  return w->wmi_errors != errs && (w->wmi_cmderr & 0xFFFFu) == cmd;
+}
+
+static void wifi_fewer_chans(WifiShared *w, uint32_t why) {
+  g_nch = CHANS_US;
+  w->chan_why = why;
+}
+
+static int wifi_wmi_chans(WifiShared *w, uint32_t only, int style) {
+  for (;;) {
+    uint8_t c[4 + 2 * CHANS_ALL];
+    uint32_t errs = w->wmi_errors, n = only ? 1u : g_nch;
+    c[0] = 0;
+    c[1] = 0; /* scanParam */
+    c[2] = 2; /* WMI_11G_MODE */
+    c[3] = (uint8_t)n; /* channels */
+    for (uint32_t i = 0; i < n; i++)
+      put16(c + 4 + i * 2, only ? only : chans[i]);
+    int r = wifi_wmi_send(w, WMI_SET_CHANNEL_PARAMS_CMDID, c, 4u + n * 2u, style);
+    if (r != 0 || only || n == CHANS_US)
+      return r;
+    wifi_wmi_events(w, 0, 3, 8);
+    if (!wifi_wmi_refused(w, WMI_SET_CHANNEL_PARAMS_CMDID, errs))
+      return r;
+    wifi_fewer_chans(w, WIFI_CHAN_REFUSED);
+  }
+}
+
+#define SCAN_MAX_US 30000000u
+
+static void wifi_wmi_scan(WifiShared *w, int style, int passive, int named) {
   uint8_t c[64];
-  int bad = 0;
+  int bad = 0, done = 0;
 
   w->scan_status = 0xFFFFFFFFu;
   wifi_wmi_stage(w, WIFI_WMI_SETUP);
@@ -1512,6 +1590,14 @@ static void wifi_wmi_scan(WifiShared *w, int style, int passive) {
   c[0] = 1; /* entry */
   c[1] = 2; /* ANY_SSID_FLAG */
   bad |= wifi_wmi_send(w, WMI_SET_PROBED_SSID_CMDID, c, 35, style);
+  if (named && g_want_len) {
+    c[0] = 0;
+    c[1] = 1;
+    c[2] = (uint8_t)g_want_len;
+    for (uint32_t k = 0; k < g_want_len; k++)
+      c[3 + k] = g_want[k];
+    bad |= wifi_wmi_send(w, WMI_SET_PROBED_SSID_CMDID, c, 35, style);
+  }
 
   put16(c + 0, 0xFFFF); /* foreground start period, s */
   put16(c + 2, 0xFFFF); /* foreground end period */
@@ -1526,13 +1612,7 @@ static void wifi_wmi_scan(WifiShared *w, int style, int passive) {
   put32(c + 16, 0);     /* max DFS channel active time */
   bad |= wifi_wmi_send(w, WMI_SET_SCAN_PARAMS_CMDID, c, 20, style);
 
-  c[0] = 0;
-  c[1] = 0;  /* scanParam */
-  c[2] = 2;  /* WMI_11G_MODE */
-  c[3] = 13; /* channels */
-  for (uint32_t i = 0; i < 13; i++)
-    put16(c + 4 + i * 2, chans[i]);
-  bad |= wifi_wmi_send(w, WMI_SET_CHANNEL_PARAMS_CMDID, c, 30, style);
+  bad |= wifi_wmi_chans(w, 0, style);
 
   c[0] = 1; /* ALL_BSS_FILTER */
   c[1] = 0;
@@ -1540,24 +1620,39 @@ static void wifi_wmi_scan(WifiShared *w, int style, int passive) {
   put32(c + 4, 0); /* IE mask */
   bad |= wifi_wmi_send(w, WMI_SET_BSS_FILTER_CMDID, c, 8, style);
 
+again:;
+  uint32_t errs = w->wmi_errors, seen = w->bss_seen;
+  w->scan_chans = g_nch;
   put32(c + 0, 0);  /* force foreground scan */
   put32(c + 4, 0);  /* legacy (Cisco) */
   put32(c + 8, 0);  /* home dwell */
   put32(c + 12, 0); /* forced scan interval */
   c[16] = 0;        /* WMI_LONG_SCAN */
-  c[17] = 13;
-  for (uint32_t i = 0; i < 13; i++)
+  c[17] = (uint8_t)g_nch;
+  for (uint32_t i = 0; i < g_nch; i++)
     put16(c + 18 + i * 2, chans[i]);
-  if (bad || wifi_wmi_send(w, WMI_START_SCAN_CMDID, c, 44, style) != 0) {
+  if (bad || wifi_wmi_send(w, WMI_START_SCAN_CMDID, c, 18u + g_nch * 2u,
+                           style) != 0) {
     wifi_wmi_events(w, 0, 3, 8);
     return;
   }
   wifi_wmi_stage(w, WIFI_WMI_SCAN);
 
-  if (wifi_wmi_events(w, WMI_SCAN_COMPLETE_EVENTID, HTC_TICKS(2000), 96))
-    wifi_wmi_stage(w, WIFI_WMI_DONE);
-  else
-    wifi_wmi_stage(w, WIFI_WMI_TIMEOUT);
+  uint32_t t0 = wifi_now();
+  do {
+    done = wifi_wmi_events(w, WMI_SCAN_COMPLETE_EVENTID, HTC_TICKS(2000), 1);
+  } while (!done && g_htc_got && !g_fw_asserted &&
+           !wifi_wmi_refused(w, WMI_START_SCAN_CMDID, errs) &&
+           wifi_now() - t0 < SCAN_MAX_US);
+  if (g_nch == CHANS_ALL && w->bss_seen == seen && !g_fw_asserted) {
+    wifi_fewer_chans(w, wifi_wmi_refused(w, WMI_START_SCAN_CMDID, errs)
+                            ? WIFI_CHAN_REFUSED
+                            : WIFI_CHAN_SILENT);
+    bad |= wifi_wmi_chans(w, 0, style);
+    w->scan_status = 0xFFFFFFFFu;
+    goto again;
+  }
+  wifi_wmi_stage(w, done ? WIFI_WMI_DONE : WIFI_WMI_TIMEOUT);
 }
 
 /* Joining the WifiReq network (open or WPA2-PSK), then DHCP, ARP for
@@ -1576,11 +1671,27 @@ static int g_ping_got;
 static uint32_t g_ping_rtt, g_ping_err, g_dns_ip;
 static uint32_t g_dns_good; /* the name server that last answered, 0 for none */
 
-/* WPA2: the handshake state, from wpa_begin to the end of the join or the
- * session; g_wpa_hit once message 3 has been answered. */
-static WpaState g_wpa;
-static int g_wpa_on;
-static volatile int g_wpa_hit;
+static int g_lost;
+
+static uint32_t g_secs, g_secs_t;
+static uint32_t g_lease_at, g_renew_at;
+static int g_lease_nak;
+
+static uint32_t g_idle_t, g_idle_bad;
+
+static uint32_t wifi_secs(void) {
+  uint32_t n = (wifi_now() - g_secs_t) / 1000000u;
+  g_secs += n;
+  g_secs_t += n * 1000000u;
+  return g_secs;
+}
+
+static void wifi_lease_start(WifiShared *w) {
+  g_lease_at = wifi_secs();
+  g_lease_nak = 0;
+  g_renew_at = g_lease_at + g_net.lease / 2u;
+  w->lease = g_net.lease;
+}
 
 #define NET_BIT(t) (1u << (t))
 
@@ -1603,6 +1714,7 @@ static void wifi_join_reset(uint32_t opts) {
   g_tick_us = 0;
   g_net_on = 0;
   g_session = 0;
+  g_lost = 0;
   if (!(opts & WIFI_OPT_CONNECT))
     return;
   dcache_clean_inval(); /* the ARM9 wrote the request */
@@ -1666,9 +1778,19 @@ static int wifi_data_send(WifiShared *w, const uint8_t *f, uint32_t len) {
     g_send_fails = 0;
   } else {
     g_send_fails++;
-    /* The failure left the slow clock on; wifi_bus_up comes back a step down. */
-    if (fast && g_bus_step < BUS_DIVS)
-      g_bus_step++;
+    /* The failure left the slow clock on. */
+    if (fast)
+      wifi_bus_down();
+  }
+  return r;
+}
+
+static int wifi_data_send_wait(WifiShared *w, const uint8_t *f, uint32_t len) {
+  static volatile int never;
+  int r = wifi_data_send(w, f, len);
+  for (int k = 0; k < 20 && r != 0 && g_link > 0 && !g_fw_asserted; k++) {
+    wifi_pump(w, 20, &never);
+    r = wifi_data_send(w, f, len);
   }
   return r;
 }
@@ -1713,7 +1835,11 @@ static void wifi_data_rx(WifiShared *w, const uint8_t *p, uint32_t len) {
   if (t == NET_RX_OTHER && n >= 54 && f[12] == 8 && f[13] == 0 && f[23] == 6 &&
       g_net_extra.tcp_state != NET_TCP_CLOSED)
     t = net_rx(&g_net_extra, f, n, reply, &rl, &v);
-  if (t == NET_RX_DNS) {
+  if (g_session && t == NET_RX_ACK) {
+    wifi_lease_start(w);
+  } else if (g_session && t == NET_RX_NAK) {
+    g_lease_nak = 1;
+  } else if (t == NET_RX_DNS) {
     g_dns_ip = v;
   } else if (t == NET_RX_UDP) {
     udp_deliver(f);
@@ -1744,7 +1870,8 @@ static void wifi_data_rx(WifiShared *w, const uint8_t *p, uint32_t len) {
  * 0, the stock scan parameters, a channel table holding only the network's
  * channel and a connect pinned to its BSSID with CONNECT_PROFILE_MATCH_DONE
  * associate. Unpinned, it is the plain connect over every channel. */
-static void wifi_join_try(WifiShared *w, int pinned, int secured) {
+static void wifi_join_try(WifiShared *w, int pinned, int secured,
+                          uint32_t ms) {
   uint8_t c[64];
   int bad = 0;
 
@@ -1764,17 +1891,7 @@ static void wifi_join_try(WifiShared *w, int pinned, int secured) {
   put16(c + 14, 3);
   bad |= wifi_wmi_send(w, WMI_SET_SCAN_PARAMS_CMDID, c, 20, g_style);
 
-  c[0] = 0;
-  c[1] = 0;
-  c[2] = 2; /* WMI_11G_MODE */
-  c[3] = pinned ? 1 : 13;
-  if (pinned)
-    put16(c + 4, g_tgt_channel);
-  else
-    for (uint32_t i = 0; i < 13; i++)
-      put16(c + 4 + i * 2, chans[i]);
-  bad |= wifi_wmi_send(w, WMI_SET_CHANNEL_PARAMS_CMDID, c, 4u + c[3] * 2u,
-                       g_style);
+  bad |= wifi_wmi_chans(w, pinned ? g_tgt_channel : 0u, g_style);
 
   c[0] = 1; /* ALL_BSS_FILTER */
   c[1] = 0;
@@ -1805,7 +1922,7 @@ static void wifi_join_try(WifiShared *w, int pinned, int secured) {
   g_link = 0;
   w->conn_tries++;
   wifi_conn_stage(w, WIFI_CONN_ASSOC);
-  wifi_pump(w, 10000, &g_link);
+  wifi_pump(w, ms, &g_link);
 }
 
 static void wifi_net_run(WifiShared *w) {
@@ -1824,19 +1941,24 @@ static void wifi_net_run(WifiShared *w) {
   n->ping_id = (uint16_t)(wifi_now() | 1u);
   g_net_on = 1;
 
-  for (uint32_t k = 0; k < 4u && !n->ip && g_link > 0; k++) {
+  for (uint32_t k = 0; k < 6u && !n->ip && g_link > 0; k++) {
+    int unicast = (int)(k & 1u);
     wifi_conn_stage(w, WIFI_CONN_DHCP);
     n->xid++;
     g_net_want = NET_BIT(NET_RX_OFFER);
     g_net_hit = 0;
-    wifi_data_send(w, f, net_dhcp(n, f, 0));
+    wifi_data_send_wait(w, f, net_dhcp(n, f, NET_DHCP_DISCOVER, unicast));
     wifi_pump(w, 4000, &g_net_hit);
     if (!g_net_hit)
       continue;
     g_net_want = NET_BIT(NET_RX_ACK) | NET_BIT(NET_RX_NAK);
-    g_net_hit = 0;
-    wifi_data_send(w, f, net_dhcp(n, f, 1));
-    wifi_pump(w, 4000, &g_net_hit);
+    for (uint32_t j = 0; j < 2u && !n->ip && g_link > 0; j++) {
+      g_net_hit = 0;
+      wifi_data_send_wait(w, f, net_dhcp(n, f, NET_DHCP_REQUEST, unicast));
+      wifi_pump(w, 2000, &g_net_hit);
+      if (g_net_hit)
+        break;
+    }
   }
   g_net_want = 0;
   if (!n->ip) {
@@ -1851,14 +1973,14 @@ static void wifi_net_run(WifiShared *w) {
   w->dns = n->dns;
   g_dns_good = 0; /* a new network: its own server first */
   w->dhcp_server = n->server;
-  w->lease = n->lease;
+  wifi_lease_start(w);
   wifi_conn_stage(w, WIFI_CONN_IP);
 
   wifi_conn_stage(w, WIFI_CONN_ARP);
   for (uint32_t k = 0; k < 3u && !n->have_gw_mac && g_link > 0; k++) {
     g_net_want = NET_BIT(NET_RX_ARP_REPLY) | NET_BIT(NET_RX_ARP_ASKED);
     g_net_hit = 0;
-    wifi_data_send(w, f, net_arp_request(n, f, n->gw));
+    wifi_data_send_wait(w, f, net_arp_request(n, f, n->gw));
     wifi_pump(w, 2000, &g_net_hit);
   }
   g_net_want = 0;
@@ -1870,7 +1992,7 @@ static void wifi_net_run(WifiShared *w) {
     w->gw_mac[k] = n->gw_mac[k];
 
   wifi_conn_stage(w, WIFI_CONN_PING);
-  for (uint32_t s = 1; s <= 4u && g_link > 0; s++) {
+  for (uint32_t s = 1; s <= 4u && g_link > 0 && (s <= 2u || w->ping_ok); s++) {
     g_net_want = NET_BIT(NET_RX_PING_REPLY);
     g_net_hit = 0;
     g_ping_seq = s;
@@ -1904,14 +2026,16 @@ static uint32_t wifi_rsn_ie(uint8_t *ie, uint32_t variant, uint32_t group) {
   return 22;
 }
 
-static void wifi_wpa_begin(WifiShared *w, uint32_t variant) {
+static void wifi_wpa_begin(WifiShared *w, uint32_t variant, int again) {
   const WifiReq *q = (const WifiReq *)WIFI_REQ_ADDR;
   uint8_t pmk[32], seed[32], spa[6], ie[24];
   uint32_t now = wifi_now();
   for (uint32_t i = 0; i < 32; i++) {
-    pmk[i] = q->pmk[i];
+    pmk[i] = again ? g_wpa.pmk[i] : q->pmk[i];
     seed[i] = q->seed[i];
   }
+  if (again)
+    prf_sha1(g_wpa.pmk, 32, "AuroraOS relink seed", g_wpa.snonce, 32, seed, 32);
   for (uint32_t i = 0; i < 4; i++)
     seed[i] ^= (uint8_t)(now >> (8 * i));
   seed[4] ^= (uint8_t)variant;
@@ -1975,8 +2099,10 @@ static int wifi_add_key(WifiShared *w, uint32_t idx, uint32_t cipher,
  * not be sent stays ready for the next call: without the new group key no ARP
  * request is understood, and the router soon cannot reach this station. */
 static void wifi_wpa_keys(WifiShared *w) {
-  if (g_wpa.ptk_ready && wifi_add_key(w, 0, 4, 0, g_wpa.ptk + 32, 16, 0) == 0)
+  if (g_wpa.ptk_ready && wifi_add_key(w, 0, 4, 0, g_wpa.ptk + 32, 16, 0) == 0) {
     g_wpa.ptk_ready = 0;
+    g_wpa.ptk_in = 1;
+  }
   if (g_wpa.gtk_ready) {
     uint8_t k[32];
     uint32_t tkip = g_wpa.group == 2u, len = tkip ? 32u : 16u;
@@ -1992,36 +2118,49 @@ static void wifi_wpa_keys(WifiShared *w) {
                        g_wpa.gtk_rsc);
       crypto_wipe(k, sizeof(k));
     }
-    if (r == 0)
+    if (r == 0) {
       g_wpa.gtk_ready = 0;
+      g_wpa.gtk_in = 1;
+    }
   }
   dcache_clean();
 }
 
 enum { HS_FAIL = 0, HS_OK, HS_IE, HS_BADPASS };
 
+#define HS_IE_US 3000000u
+
 /* After CONNECT on a secured network: up to 8 s for message 3, then the keys.
  * An access point that takes message 2's MIC but not its RSN element drops
  * the station at once (hostapd: reason 2); one that cannot check the MIC, a
  * wrong password, sends message 1 again until it gives up (reason 15). */
-static int wifi_handshake(WifiShared *w) {
+static int wifi_handshake(WifiShared *w, uint32_t ms) {
   static volatile int never;
+  uint32_t t0 = wifi_now();
   wifi_conn_stage(w, WIFI_CONN_KEYS);
-  wifi_pump(w, 8000, &g_wpa_hit);
+  wifi_pump(w, ms, &g_wpa_hit);
   if (g_wpa_hit && g_link > 0) {
     /* Message 4 has to leave before the keys go in, or it goes out
      * encrypted with a key the access point does not have yet. */
     wifi_pump(w, 100, &never);
     wifi_wpa_keys(w);
-    return g_link > 0 ? HS_OK : HS_FAIL;
+    for (int k = 0; k < 20 && g_link > 0 && (g_wpa.ptk_ready || g_wpa.gtk_ready);
+         k++) {
+      wifi_pump(w, 50, &never);
+      wifi_wpa_keys(w);
+    }
+    return g_link > 0 && g_wpa.ptk_in ? HS_OK : HS_FAIL;
   }
   uint32_t why = w->conn_reason >> 16;
+  if (g_wpa.m1 && !g_wpa.bad_mic && g_link < 0 && why != 15u &&
+      wifi_now() - t0 < HS_IE_US)
+    return HS_IE;
   if (g_wpa.bad_mic || g_wpa.m1 >= 2u || why == 15u)
     return HS_BADPASS;
-  if (g_wpa.m1 == 1u && g_link < 0)
-    return HS_IE;
   return HS_FAIL;
 }
+
+static void wifi_bus_up(WifiShared *w);
 
 static void wifi_join(WifiShared *w, int style, int stay) {
   uint8_t c[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -2031,7 +2170,7 @@ static void wifi_join(WifiShared *w, int style, int stay) {
     return;
   }
   if (!g_tgt_ok && !g_fw_asserted)
-    wifi_wmi_scan(w, style, 0); /* once more: a beacon can be missed */
+    wifi_wmi_scan(w, style, 0, 1); /* once more: a beacon can be missed */
   g_tick_us = HTC_TICK_MS * 1000u;
   if (!g_tgt_ok) {
     wifi_conn_stage(w, WIFI_CONN_NOTFOUND);
@@ -2058,7 +2197,7 @@ static void wifi_join(WifiShared *w, int style, int stay) {
   /* Pinned twice, then plain; on a secured network each association also
    * has to get through the handshake, and a refused RSN element moves on to
    * its next form without using up a try. */
-  int tries = 0, variant = 0, up = 0, hs = HS_FAIL;
+  int tries = 0, variant = 0, up = 0, hs = HS_FAIL, badpass = 0;
   while (tries < 3 && !up && !g_fw_asserted) {
     if (tries || variant) {
       /* Stop whatever the firmware still tries before the next attempt. */
@@ -2068,8 +2207,8 @@ static void wifi_join(WifiShared *w, int style, int stay) {
       wifi_pump(w, 1000, &g_disc);
     }
     if (secured)
-      wifi_wpa_begin(w, (uint32_t)variant);
-    wifi_join_try(w, tries < 2, secured);
+      wifi_wpa_begin(w, (uint32_t)variant, 0);
+    wifi_join_try(w, tries < 2, secured, 10000);
     if (g_link == 1) {
       /* NONE_BSS_FILTER. Otherwise every beacon of the network comes up as a
        * BSSINFO, about ten a second, and reading each byte by byte takes
@@ -2079,12 +2218,12 @@ static void wifi_join(WifiShared *w, int style, int stay) {
         up = 1;
         break;
       }
-      hs = wifi_handshake(w);
+      hs = wifi_handshake(w, 8000);
       if (hs == HS_OK) {
         up = 1;
         break;
       }
-      if (hs == HS_BADPASS)
+      if (hs == HS_BADPASS && ++badpass >= 2)
         break;
       if (hs == HS_IE && variant < 2) {
         variant++;
@@ -2122,9 +2261,15 @@ static void wifi_join(WifiShared *w, int style, int stay) {
     g_tcp_port += wifi_now();
     /* A new chip: nothing learned about the last one holds. */
     g_bus_step = 0;
+    g_bus_good = 0;
+    g_bus_need = BUS_CLIMB_MIN;
     g_rx53_bad = 0;
     g_rx_bad = 0;
     g_send_fails = 0;
+    wifi_bus_up(w);
+    g_net_bus = 0;
+    g_idle_t = wifi_now();
+    g_idle_bad = 0;
     dcache_clean();
     return;
   }
@@ -2323,7 +2468,13 @@ static void wifi_htc_connect(WifiShared *w) {
 
   /* WMI_READY with the AR6014's short header: event id, MAC, PHY capability, a
    * reserved byte, firmware version. */
-  len = wifi_htc_recv(w, msg, sizeof(msg), HTC_TICKS(2000));
+  len = 0;
+  for (int k = 0; k < 4; k++) {
+    len = wifi_htc_recv(w, msg, sizeof(msg), HTC_TICKS(2000));
+    if (!g_htc_got || g_fw_asserted ||
+        (len >= 14u && le16(msg) == WMI_READY_EVENTID))
+      break;
+  }
   if (len >= 2u) {
     w->wmi_event = (uint32_t)msg[0] | ((uint32_t)msg[1] << 8);
     wifi_stage(w, WIFI_HTC_WMI);
@@ -2331,10 +2482,11 @@ static void wifi_htc_connect(WifiShared *w) {
       w->wmi_mac0 = (uint32_t)msg[2] | ((uint32_t)msg[3] << 8) |
                     ((uint32_t)msg[4] << 16) | ((uint32_t)msg[5] << 24);
       w->wmi_mac1 = (uint32_t)msg[6] | ((uint32_t)msg[7] << 8);
+      w->fw_version = rd32le(msg + 10);
       /* Control messages are not counted against the credits: ath6kl's
        * HTC gives them all to the service endpoints. */
       w->htc_credit = w->htc_credits;
-      wifi_wmi_scan(w, mode, (g_opts & WIFI_OPT_PASSIVE) != 0);
+      wifi_wmi_scan(w, mode, (g_opts & WIFI_OPT_PASSIVE) != 0, 0);
       if (g_opts & WIFI_OPT_CONNECT)
         wifi_join(w, mode, (g_opts & WIFI_OPT_STAY) != 0);
     }
@@ -2382,8 +2534,7 @@ static void wifi_boot_firmware(WifiShared *w, uint32_t opts) {
   dcache_clean();
   wifi_bmi_write_soc(w, 0x00004028u, 0x5u);
   wifi_bmi_write_soc(w, 0x00004020u, 0x0u);
-  for (volatile int d = 0; d < 2000000; d++) /* clock stabilise (~20 ms) */
-    ;
+  wifi_settle(2000000, 20); /* clock stabilise (~20 ms) */
   if (g_bmi_abort) {
     dcache_clean();
     return;
@@ -2405,8 +2556,7 @@ static void wifi_boot_firmware(WifiShared *w, uint32_t opts) {
   dcache_clean();
   w->boot_exec = wifi_bmi_execute(w, AR6014_PARTC_DST + AR6014_EXEC_MIRROR,
                                   AR6014_PARTC_DST);
-  for (volatile int d = 0; d < 10000000; d++) /* ~100 ms for the stub */
-    ;
+  wifi_settle(10000000, 100); /* ~100 ms for the stub */
   if (g_bmi_abort) {
     dcache_clean();
     return;
@@ -2464,10 +2614,14 @@ static void wifi_boot_firmware(WifiShared *w, uint32_t opts) {
   dcache_clean();
 }
 
+#define BOOT_AGAIN_US 75000000u
+
 static void wifi_boot_run(uint32_t opts) {
   WifiShared *w = (WifiShared *)WIFI_SHARED_ADDR;
+  uint32_t t0 = wifi_now();
   w->boot_opts = opts;
   g_opts = opts;
+  g_nch = CHANS_ALL;
   g_fw_asserted = 0;
   wifi_wmi_reset(w);
   wifi_join_reset(opts);
@@ -2517,9 +2671,17 @@ static void wifi_boot_run(uint32_t opts) {
   wifi_boot_firmware(w, opts);
 
   /* A stalled upload is redone once, from a cold start. */
-  if (w->boot_ready != 1) {
+  if (w->boot_step != WIFI_BOOT_NOFW && !g_session &&
+      (w->wmi_event != WMI_READY_EVENTID || g_fw_asserted) &&
+      wifi_now() - t0 < BOOT_AGAIN_US) {
     w->boot_tries = 2;
     g_bmi_abort = 0;
+    g_fw_asserted = 0;
+    wifi_wmi_reset(w);
+    wifi_join_reset(opts);
+    w->wmi_event = 0;
+    w->htc_msgid = 0;
+    w->htc_stage = WIFI_HTC_NONE;
     w->bmi_sends = 0;
     w->bmi_nocred = 0;
     w->bmi_polls = 0;
@@ -2590,12 +2752,12 @@ static int dns_ask(WifiShared *w, WifiNetIo *io, uint32_t server,
   uint8_t mac[6];
   if (!server || !wifi_mac_for(w, server, mac, ms))
     return 0;
+  uint32_t r = wifi_now();
+  n->dns_id = (uint16_t)(r ^ (r >> 16));
+  n->dns_port = (uint16_t)(0xC000u | (r & 0x3FFFu));
+  if (n->dns_port == n->udp_lport)
+    n->dns_port ^= 1u;
   for (uint32_t k = 0; k < tries && g_link > 0; k++) {
-    uint32_t r = wifi_now();
-    n->dns_id = (uint16_t)(r ^ (r >> 16));
-    n->dns_port = (uint16_t)(0xC000u | (r & 0x3FFFu));
-    if (n->dns_port == n->udp_lport)
-      n->dns_port ^= 1u;
     uint32_t len = net_dns(n, f, server, mac, name);
     if (!len) {
       io->status = WIFI_NETS_BADNAME;
@@ -2604,10 +2766,11 @@ static int dns_ask(WifiShared *w, WifiNetIo *io, uint32_t server,
     g_net_want = NET_BIT(NET_RX_DNS);
     g_net_hit = 0;
     g_dns_ip = 0;
-    if (wifi_data_send(w, f, len) != 0) {
+    if (wifi_data_send_wait(w, f, len) != 0) {
       io->status = WIFI_NETS_NOSEND;
       continue;
     }
+    io->status = WIFI_NETS_TIMEOUT;
     wifi_pump(w, ms, &g_net_hit);
     if (g_net_hit) {
       io->dns_rcode = n->dns_rcode;
@@ -2632,7 +2795,7 @@ static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
   name[i] = '\0';
   io->status = WIFI_NETS_TIMEOUT;
   /* The caller's time is spread over the servers: the one that answered last
-   * gets two tries, every other one a single try, at most two seconds. */
+   * gets two tries, at most two seconds. */
   if (ms > 2000u)
     ms = 2000u;
   for (uint32_t s = 0; s < 4u && g_link > 0; s++) {
@@ -2643,7 +2806,8 @@ static void wifi_op_dns(WifiShared *w, WifiNetIo *io, uint32_t ms) {
     if (!server || seen)
       continue;
     any_mac = 1;
-    if (dns_ask(w, io, server, name, server == g_dns_good ? 2u : 1u, ms)) {
+    if (dns_ask(w, io, server, name,
+                server == g_dns_good || server == own ? 2u : 1u, ms)) {
       /* An address or "no such name" settles it; a server that answers with
        * a failure (SERVFAIL, REFUSED) is passed over for the next. */
       if (io->status == WIFI_NETS_OK || io->status == WIFI_NETS_NONAME) {
@@ -2683,9 +2847,13 @@ static void wifi_op_ping(WifiShared *w, WifiNetIo *io, uint32_t ms) {
   uint32_t len = net_ping(n, f, dst, mac, (uint16_t)g_ping_seq);
   g_ping_t = wifi_now();
   if (wifi_data_send(w, f, len) != 0) {
-    io->status = WIFI_NETS_NOSEND;
-    g_net_want = 0;
-    return;
+    int r = wifi_data_send_wait(w, f, len);
+    g_ping_t = wifi_now();
+    if (r != 0) {
+      io->status = WIFI_NETS_NOSEND;
+      g_net_want = 0;
+      return;
+    }
   }
   wifi_pump(w, ms, &g_net_hit);
   g_net_want = 0;
@@ -2856,6 +3024,8 @@ static void tcp_publish(WifiTcp *t, NetState *n, uint32_t base, uint32_t head,
 typedef struct {
   uint32_t ms, rto, base, head, una, una_t, last, t0, alive, alive_t;
   uint32_t fin_seq, fin_t;
+  uint32_t probe, probe_t;
+  uint32_t fast;
   uint32_t status; /* WIFI_NETS_* it will end with */
   int fin, graceful;
   uint8_t mac[6];
@@ -2873,6 +3043,9 @@ static int tcp_begin(WifiShared *w, WifiNetIo *io, uint32_t ms, unsigned channel
   r->rto = 1000000u;
   r->head = 0;
   r->fin_seq = r->fin_t = 0;
+  r->probe = 1000000u;
+  r->probe_t = wifi_now();
+  r->fast = 0;
   r->fin = r->graceful = 0;
   io->stage = 0;
   io->resent = 0;
@@ -2982,6 +3155,45 @@ static int tcp_step(WifiShared *w, WifiNetIo *io, unsigned channel) {
     }
   }
 
+  if (how == WIFI_TCP_FIN && !r->fin && r->fin_seq == r->base + r->head &&
+      n->snd_una == r->fin_seq + 1u)
+    r->fin = 1;
+
+  if (n->tcp_state == NET_TCP_OPEN && n->tcp_dup >= 3u &&
+      r->fast != n->snd_una + 1u && n->snd_una - r->base < r->head) {
+    uint32_t off = n->snd_una - r->base, pos = off & (WIFI_TCP_TX - 1u);
+    uint32_t seg = n->snd_nxt - n->snd_una;
+    if (seg > r->head - off)
+      seg = r->head - off;
+    if (seg > n->tcp_mss)
+      seg = n->tcp_mss;
+    if (seg > NET_TCP_SEG)
+      seg = NET_TCP_SEG;
+    if (seg > WIFI_TCP_TX - pos)
+      seg = WIFI_TCP_TX - pos;
+    if (seg && wifi_data_send(w, f, net_tcp_seg(n, f, r->mac, NET_TCP_ACK,
+                                                n->snd_una,
+                                                (const uint8_t *)t->tx + pos,
+                                                seg)) == 0) {
+      io->resent++;
+      r->fast = n->snd_una + 1u;
+      r->last = now;
+    }
+  }
+
+  if (n->tcp_state == NET_TCP_OPEN && !n->tcp_wnd &&
+      n->snd_una == n->snd_nxt && n->snd_nxt - r->base < r->head) {
+    if (now - r->probe_t >= r->probe) {
+      r->probe_t = now;
+      r->probe = r->probe < 4000000u ? r->probe * 2u : r->probe;
+      wifi_data_send(w, f, net_tcp_seg(n, f, r->mac, NET_TCP_ACK,
+                                       n->snd_una - 1u, 0, 0));
+    }
+  } else {
+    r->probe_t = now;
+    r->probe = 1000000u;
+  }
+
   while (n->tcp_state == NET_TCP_OPEN && n->snd_nxt - r->base < r->head) {
     uint32_t off = n->snd_nxt - r->base, flight = n->snd_nxt - n->snd_una;
     uint32_t pos = off & (WIFI_TCP_TX - 1u), seg = r->head - off;
@@ -3052,8 +3264,18 @@ static void tcp_end(WifiShared *w, WifiNetIo *io, unsigned channel) {
   n->tcp_state = NET_TCP_CLOSED;
   if (g_link <= 0 && r->status == WIFI_NETS_TIMEOUT)
     r->status = WIFI_NETS_NOLINK;
+  if (r->status == WIFI_NETS_TIMEOUT && n->tcp_ip == g_net.arp_ip)
+    g_net.have_arp = 0;
   io->status = t->end_status = r->status;
   tcp_publish(t, n, r->base, r->head, WIFI_TCP_CLOSED);
+}
+
+static void tcp_refuse(uint32_t status, unsigned channel) {
+  WifiTcp *t = (WifiTcp *)(uintptr_t)WIFI_TCP_CHANNEL_ADDR(channel);
+  t->tx_tail = t->rx_head = t->eof = 0;
+  t->end_status = status;
+  t->state = WIFI_TCP_CLOSED;
+  dcache_clean();
 }
 
 static void wifi_op_tcp(WifiShared *w, WifiNetIo *io, uint32_t ms) {
@@ -3072,6 +3294,15 @@ static void wifi_op_tcp(WifiShared *w, WifiNetIo *io, uint32_t ms) {
 static void wifi_bus_up(WifiShared *w) {
   uint32_t ref, errs;
   g_net_bus = g_style == HTC_W_BYTE || g_style == HTC_W_BLOCK;
+  if (g_net_bus && (g_bus_step || g_rx53_bad) && g_bus_good >= g_bus_need) {
+    g_bus_good = 0;
+    if (g_bus_need < BUS_CLIMB_MAX)
+      g_bus_need *= 2u;
+    if (g_rx53_bad)
+      g_rx53_bad = 0;
+    else
+      g_bus_step--;
+  }
   if (!g_net_bus || g_bus_step >= BUS_DIVS ||
       bus_div() == bus_divs[g_bus_step])
     return;
@@ -3143,9 +3374,28 @@ static uint32_t wifi_session_check(WifiShared *w) {
   return why ? why : w->htc_credit ? 0u : WIFI_END_CREDITS;
 }
 
+#define RENEW_AGAIN_S 30u
+
+static uint32_t wifi_lease_run(WifiShared *w) {
+  static uint8_t f[NET_FRAME_MAX];
+  NetState *n = &g_net;
+  uint32_t now = wifi_secs();
+  if (g_lease_nak)
+    return WIFI_END_LEASE;
+  if (!n->lease || n->lease == 0xFFFFFFFFu || (int32_t)(now - g_renew_at) < 0)
+    return 0;
+  if (now - g_lease_at >= n->lease)
+    return WIFI_END_LEASE;
+  g_renew_at = now + RENEW_AGAIN_S;
+  n->xid++;
+  wifi_data_send(w, f, net_dhcp(n, f, NET_DHCP_RENEW, 1));
+  return 0;
+}
+
 /* The ARM9 sees session go to 0, and whoever needs the network next joins
  * again, which resets the chip and everything counted here. */
 static void wifi_session_end(WifiShared *w, uint32_t why) {
+  g_lost = why == WIFI_END_LINK && !g_fw_asserted;
   g_session = 0;
   g_net_on = 0;
   w->session_ends++;
@@ -3323,8 +3573,53 @@ static int udp_step(WifiShared *w) {
   return 1;
 }
 
-/* What every network operation ends with, however it ended. */
-static void wifi_net_after(WifiShared *w) {
+static int wifi_relink(WifiShared *w) {
+  static uint8_t f[NET_FRAME_MAX];
+  uint8_t c[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  NetState *n = &g_net;
+  uint32_t errs = g_bus_errs;
+  int secured = g_wpa_on;
+  g_lost = 0;
+  if (g_fw_asserted || !g_tgt_ok || !n->ip)
+    return 0;
+  bus_sig(w);
+  if (g_bus_errs != errs)
+    return 0;
+  g_link = 0;
+  g_disc = 0;
+  g_send_fails = 0;
+  g_rx_bad = 0;
+  wifi_wmi_send(w, WMI_DISCONNECT_CMDID, c, 0, g_style);
+  wifi_pump(w, 500, &g_disc);
+  if (secured)
+    wifi_wpa_begin(w, w->wpa_variant, 1);
+  wifi_join_try(w, 1, secured, 4000);
+  if (g_link != 1)
+    return 0;
+  wifi_wmi_send(w, WMI_SET_BSS_FILTER_CMDID, c, 8, g_style);
+  if (secured && wifi_handshake(w, 4000) != HS_OK)
+    return 0;
+  g_net_on = 1;
+  n->have_gw_mac = 0;
+  n->have_arp = 0;
+  for (uint32_t k = 0; k < 3u && !n->have_gw_mac && g_link > 0; k++) {
+    g_net_want = NET_BIT(NET_RX_ARP_REPLY) | NET_BIT(NET_RX_ARP_ASKED);
+    g_net_hit = 0;
+    wifi_data_send_wait(w, f, net_arp_request(n, f, n->gw));
+    wifi_pump(w, 700, &g_net_hit);
+  }
+  g_net_want = 0;
+  if (!n->have_gw_mac || g_link <= 0) {
+    g_net_on = 0;
+    return 0;
+  }
+  g_session = 1;
+  g_renew_at = wifi_secs();
+  wifi_conn_stage(w, WIFI_CONN_DONE);
+  return 1;
+}
+
+static void wifi_net_state(WifiShared *w) {
   if (g_session) {
     if (g_wpa_on && g_link > 0)
       wifi_wpa_keys(w);
@@ -3332,7 +3627,7 @@ static void wifi_net_after(WifiShared *w) {
     if (why)
       wifi_session_end(w, why);
   }
-  if (!g_session && g_wpa_on) {
+  if (!g_session && !g_lost && g_wpa_on) {
     wpa_end(&g_wpa);
     g_wpa_on = 0;
   }
@@ -3345,10 +3640,48 @@ static void wifi_net_after(WifiShared *w) {
   w->bus_rx53 = !g_rx53_bad;
   w->bus_errs = g_bus_errs;
   dcache_clean();
+}
+
+/* What every network operation ends with, however it ended. */
+static void wifi_net_after(WifiShared *w) {
+  wifi_net_state(w);
   wifi_finish(w);
 }
 
 #define TCP_BG_KEYS_US 100000u /* how often a group rekey is looked for */
+
+#define IDLE_US        1000000u
+#define IDLE_BUDGET_US 3000u
+#define IDLE_BAD       3u
+
+int wifi11_idle_due(void) {
+  return g_session && !g_tcp_bg && !g_udp_bg && g_idle_bad < IDLE_BAD &&
+         bus_fast() && !g_rx53_bad && wifi_now() - g_idle_t >= IDLE_US;
+}
+
+void wifi11_idle(void) {
+  WifiShared *w = (WifiShared *)WIFI_SHARED_ADDR;
+  uint32_t t0 = wifi_now(), errs = g_bus_errs, why;
+  WifiCmd t;
+  g_idle_t = t0;
+  wifi_cmd(w, &t, WCMD52, WCMD52_RD(1, 0x400));
+  if (t.ok != 1u) {
+    g_idle_bad++;
+    return;
+  }
+  g_net_bus = 1;
+  g_tick_us = 1u;
+  while ((t.resp & 0x01u) && g_link > 0 && g_bus_errs == errs) {
+    wifi_wmi_events(w, 0, 1, 1);
+    if (!g_htc_got || wifi_now() - t0 >= IDLE_BUDGET_US)
+      break;
+  }
+  g_idle_bad = g_bus_errs == errs ? 0u : g_idle_bad + 1u;
+  why = g_link > 0 ? wifi_lease_run(w) : 0u;
+  if (why)
+    wifi_session_end(w, why);
+  wifi_net_state(w);
+}
 
 int wifi11_background(void) { return g_tcp_bg || g_udp_bg; }
 
@@ -3374,9 +3707,11 @@ void wifi11_tick(void) {
   g_tick_us = 1u;
   g_net_hit = 0;
   wifi_wmi_events(w, 0, 1, 4);
-  if (g_wpa_on && g_link > 0 && now - g_tcp_bg_keys >= TCP_BG_KEYS_US) {
+  if (g_link > 0 && now - g_tcp_bg_keys >= TCP_BG_KEYS_US) {
     g_tcp_bg_keys = now;
-    wifi_wpa_keys(w);
+    if (g_wpa_on)
+      wifi_wpa_keys(w);
+    wifi_lease_run(w);
   }
 }
 
@@ -3414,7 +3749,7 @@ static void wifi_net_op(uint32_t op) {
   }
   uint32_t ms = io->timeout_ms;
   uint32_t cap = op == WIFI_NETOP_HTTP || op == WIFI_NETOP_TCP ||
-                         op == WIFI_NETOP_TCP_BG
+                         op == WIFI_NETOP_TCP_BG || op == WIFI_NETOP_TCP_BG2
                      ? 20000u
                      : 10000u;
   ms = ms < 100u ? 2000u : ms > cap ? cap : ms;
@@ -3425,9 +3760,12 @@ static void wifi_net_op(uint32_t op) {
   io->from = 0;
   io->icmp = 0;
   io->dns_rcode = 0;
-  if (g_session) {
+  g_idle_bad = 0;
+  if (g_session || g_lost) {
     g_tick_us = NET_TICK_US;
     wifi_bus_up(w);
+  }
+  if (g_session) {
     for (int i = 0; i < 64 && g_link > 0; i++) {
       wifi_wmi_events(w, 0, 1, 1);
       if (!g_htc_got)
@@ -3436,9 +3774,17 @@ static void wifi_net_op(uint32_t op) {
     if (g_wpa_on && g_link > 0)
       wifi_wpa_keys(w); /* a group rekey that came meanwhile */
     uint32_t why = wifi_session_check(w);
-    if (why) {
+    if (!why)
+      why = wifi_lease_run(w);
+    if (why)
       wifi_session_end(w, why);
-    } else if (op == WIFI_NETOP_STATUS) {
+  }
+  if (!g_session && g_lost &&
+      (op == WIFI_NETOP_STATUS || op == WIFI_NETOP_DNS ||
+       op == WIFI_NETOP_PING || op == WIFI_NETOP_HTTP))
+    wifi_relink(w);
+  if (g_session) {
+    if (op == WIFI_NETOP_STATUS) {
       io->status = WIFI_NETS_OK;
     } else if (op == WIFI_NETOP_DNS) {
       wifi_op_dns(w, io, ms);
@@ -3470,6 +3816,9 @@ static void wifi_net_op(uint32_t op) {
       wifi_session_end(w, WIFI_END_LEFT);
       io->status = WIFI_NETS_OK;
     }
+  } else if (op == WIFI_NETOP_TCP || op == WIFI_NETOP_TCP_BG ||
+             op == WIFI_NETOP_TCP_BG2) {
+    tcp_refuse(WIFI_NETS_NOLINK, op == WIFI_NETOP_TCP_BG2);
   }
   if (g_tcp_bg)
     g_net_want = NET_BIT(NET_RX_TCP);

@@ -209,6 +209,8 @@ static void core11_park(AudioCtrl *ct) {
 #define CORE_TOUCH_US 5000u
 #define CORE_MENU_US  5000u
 #define CORE_LID_US   100000u
+#define CORE_AFTER_US 1000u
+#define CORE_QUIET_US 50000u
 
 void core11_sleep_poll(void) {
   if (MMIO8(GPIO1_DATA) & GPIO1_SHELL_CLOSED) {
@@ -244,7 +246,7 @@ static void wifi_pace(int wifi_active) {
 
 void audio11_main(void) {
   AudioCtrl *ct = (AudioCtrl *)AUDIO_CTRL_ADDR;
-  uint32_t lid_t, menu_t, touch_t;
+  uint32_t lid_t, menu_t, touch_t, cmd_t;
 
   ct->status = AUDIO_ST_BOOT;
   ct->ack_seq = ct->cmd_seq;
@@ -273,7 +275,7 @@ void audio11_main(void) {
   /* After audio is up, so a touch problem cannot stop audio from initialising. */
   touch11_init();
 
-  lid_t = menu_t = touch_t = core11_now_us();
+  lid_t = menu_t = touch_t = cmd_t = core11_now_us();
   for (;;) {
     uint32_t now = core11_now_us();
     if (now - lid_t >= CORE_LID_US) {
@@ -329,6 +331,7 @@ void audio11_main(void) {
       }
       ct->ack_seq = ct->cmd_seq;
       dcache_clean();
+      cmd_t = core11_now_us();
     }
 
     if (now - touch_t >= CORE_TOUCH_US) {
@@ -336,8 +339,14 @@ void audio11_main(void) {
       touch11_poll();
     }
     stereo11_tick();
-    wifi_pace(wifi11_background());
-    wifi11_tick();
+    uint32_t since = core11_now_us() - cmd_t;
+    int idle = wifi11_idle_due() && !smp11_busy() &&
+               (since < CORE_AFTER_US || since > CORE_QUIET_US);
+    wifi_pace(idle || wifi11_background());
+    if (idle)
+      wifi11_idle();
+    else
+      wifi11_tick();
     video11_tick();
     cam11_tick();
     /* Reads only this core's own timer, so the ARM9 keeps the bus meanwhile. */

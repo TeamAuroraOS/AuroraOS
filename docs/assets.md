@@ -54,10 +54,11 @@ to get wrong, because its alpha channel is a solid card silhouette; reduced to
 coverage it flattens to a plain white block, and only its 30 grey tones carry
 the artwork. If a new icon comes out as a featureless shape, that is why.
 
-The seven faces in `icons/people/` are the credits on the About page's More Info
+The eight faces in `icons/people/` are the credits on the About page's More Info
 screen. They are full-colour too, listed in `PEOPLE` rather than `COLOR` because
 the builder cuts them to a circle (`round_corners` at half the size) instead of
-to `ROUND_FRAC`.
+to `ROUND_FRAC`. New faces go in `PEOPLE_LATE`, which is written after every
+other image, so no existing id moves.
 
 `diolog-box.png` is *not* in the pack. It is a plain rounded rectangle, black at
 alpha 191 with a radius of about 40 at 1200x232, so it is drawn with
@@ -146,7 +147,9 @@ first: `ffmpeg -i Aurora-HOME.m4a -map 0:a:0 -map_metadata -1 -bitexact -c:a
 pcm_s16le Aurora-HOME.wav` (the `-map` leaves out the cover art). ffmpeg honours
 the file's gapless information, so the WAV is exactly the 1,732,810 frames the
 m4a says it holds. Only the WAV goes in the repository: `.gitignore` keeps
-`assets/audio/*.m4a` out, as nothing builds from them.
+`assets/audio/*.m4a` out, as nothing builds from them. The setup wizard's song came
+as a FLAC, kept out the same way; `Aurora-SETUP.wav` is its mono mix (left and
+right averaged, which the builder would do anyway), half the size of a stereo WAV.
 
 Exactly where the last three play is in [`audio.md`](audio.md), "Menu sounds".
 
@@ -166,12 +169,13 @@ console plays:
   pair and shift with the least error.
 
 `SOUNDS` in `tools/mkassets.py` also says which digital silence (exact zeros)
-to cut: none, the start (`TRIM_LEAD`) or both ends (`TRIM_BOTH`). Both songs are
-17 ms of silence and then whole bars at 110 BPM (8 for aShop's, 18 for the Home
+to cut: none, the start (`TRIM_LEAD`) or both ends (`TRIM_BOTH`). aShop's and the
+Home Menu's songs are 17 ms of silence and then whole bars at 110 BPM (8 for aShop's, 18 for the Home
 Menu's), so looped as they were, every pass would land 17 ms late. DL-complete
 had 0.35 s of silence before its chime.
 The menu sounds come as 3.2 s files, of which select and back sound for 0.66 s
-and move for 0.1 s; the rest is cut.
+and move for 0.1 s; the rest is cut. The setup wizard's song ends in 5.3 s of
+silence, which would be a gap in every pass.
 
 | Sound | Source | Stored | Bytes | SNR |
 |-------|--------|--------|-------|-----|
@@ -182,17 +186,26 @@ and move for 0.1 s; the rest is cut.
 | back | 3.200 s, 614,444 bytes | 21,456 samples, 0.656 s | 12,296 | 69.6 dB |
 | move | 3.200 s, 614,444 bytes | 3,270 samples, 0.100 s | 1,904 | 46.2 dB |
 | home | 39.293 s, 6,931,284 bytes | 1,285,431 samples, 39.276 s | 734,568 | 42.8 dB |
+| files | 84.768 s, 14,953,120 bytes | 2,774,329 samples, 84.768 s | 1,585,368 | 46.4 dB |
+| settings | 111.696 s, 19,703,220 bytes | 3,655,618 samples, 111.695 s | 2,088,960 | 65.1 dB |
+| setup | 179.201 s, 14,482,515 bytes (FLAC) | 5,691,388 samples, 173.897 s | 3,252,256 | 38.1 dB |
+| loading | 4.994 s, 880,960 bytes | 163,439 samples, 4.994 s | 93,432 | not measured |
 
 Move's lower figure still puts the error near -71 dBFS, since the sound itself
 peaks at -25 dBFS. The three menu sounds added 26 KB to the pack, and the Home
-Menu's song 735 KB (1,516,068 bytes now).
+Menu's song 735 KB. The songs of Files, Settings and the setup wizard added 6.9 MB
+(2026-12-26), a seventh of the 49 MB they came as. The loading sound (5 s) added
+93 KB more the same day; the pack is 8,545,466 bytes now.
 
 The SNR compares the decoded sound with the mono 32.7 kHz signal, so it counts
 only the ADPCM's loss. On the song, IMA-ADPCM (the format CSND decodes
 itself) reached 21 dB at the same size, which is audible grit. 8-bit mu-law
 needs 1.75 times the space for about the same 37 dB. The builder is plain Python
-(the Makefile's interpreter has no numpy), so `make assets` takes about a
-minute, most of it the song.
+(the Makefile's interpreter has no numpy), so encoding is slow:
+about 1.2 s for each second of sound. The sounds are encoded in parallel and each
+result is kept in `build/sounds/` under a hash of the WAV and of the code that
+encodes it, so the first `make assets` takes under four minutes, as long as the
+longest song, and later ones a few seconds.
 
 A sound payload is 16 little-endian int16 coefficients (8 pairs, Q11), then
 8-byte frames. A frame header is `pair << 4 | shift`, followed by 14 signed
@@ -249,12 +262,13 @@ damaged frame stops the stream, and a buffer too small is refused.
 
 The arena is at `0x23F40000`, in the 768KB gap between the bottom backbuffer
 (which ends by `0x23F38400`) and the app-launch staging area at `0x24000000`.
-The current pack (192 assets) decodes to 744,448 bytes, 95% of the gap. Beta 8
+The current pack (193 assets) decodes to 750,848 bytes, 95% of the gap. Beta 8
 appended seven alpha icons after the fonts, so ids 0 to 184 mean what they
 meant before: `ASSET_APP_CAMERA_64/32/16` (185-187, from `icons/camera.png`),
 `ASSET_ICON_FOLDER_BAR_16/64` (188-189, from `icons/Folder.png`) and
 `ASSET_ICON_SHOP_BAR_16/64` (190-191, from `icons/shop.png`), for the Camera
-app and the Home Menu bar's shortcuts.
+app and the Home Menu bar's shortcuts. `ASSET_PERSON_CRACKY_40` (192) follows
+them.
 
 Since Beta 8 (PR 51) `assets_read()` no longer insists that the pack's count
 matches the build. It reads the index 32 entries at a time and skips any entry
@@ -294,7 +308,8 @@ A sound: put the WAV (8- or 16-bit PCM, any rate, mono or stereo) in
 `ASSET_SOUND_*` id, and `-v` prints each sound's size and SNR. A sound id does
 not move any art id, so a pack with new sounds still suits an older OS. The
 OS's buffers hold 4 s for each short sound, 4 s for the three menu sounds
-together and 28 s for the music ([`audio.md`](audio.md)); a longer sound is
+together, 28 s for aShop's music, 80 s for the Home Menu's song, and 128 s for
+a song of Files or Settings ([`audio.md`](audio.md)); a longer sound is
 refused, not cut.
 
 ## Themes

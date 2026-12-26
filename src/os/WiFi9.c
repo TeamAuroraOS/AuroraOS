@@ -15,12 +15,11 @@ extern void os_cache_sync(void);
 
 static AudioCtrl *const ctrl = (AudioCtrl *)AUDIO_CTRL_ADDR;
 
-static u32 posted; /* WifiShared.seq when the running command was posted */
 static int online; /* WifiShared.session as last read */
 
-static u32 shared_seq(void) {
+static int core_idle(void) {
   os_cache_sync();
-  return ((volatile WifiShared *)WIFI_SHARED_ADDR)->seq;
+  return ctrl->ack_seq == ctrl->cmd_seq;
 }
 
 /* arg0 goes in the command block, not WifiShared, where a line the ARM11 has
@@ -28,7 +27,8 @@ static u32 shared_seq(void) {
  * (WifiNetIo, the request) reach memory before the counter: one flush for
  * all would write the command block's line back first. */
 static void post(u32 cmd, u32 arg0) {
-  posted = shared_seq();
+  for (u32 t0 = timer_ticks(); !core_idle() && timer_us_since(t0) < 3000000u;)
+    ;
   ctrl->arg0 = arg0;
   ctrl->cmd = cmd;
   os_cache_sync();
@@ -43,11 +43,16 @@ void wifi_boot(u32 opts) { post(AUDIO_CMD_WIFI_BOOT, opts); }
 
 /* Also done with no command outstanding at all, after one AppNet.c posted
  * itself (the Terminal's curl). */
-int wifi_done(void) {
-  return shared_seq() != posted || ctrl->ack_seq == ctrl->cmd_seq;
-}
+int wifi_done(void) { return core_idle(); }
 
-int wifi_online(void) { return online; }
+int wifi_online(void) {
+  if (online && !wifi_direct_active()) {
+    const volatile WifiShared *w = (const volatile WifiShared *)WIFI_SHARED_ADDR;
+    os_cache_sync();
+    online = w->session == 1u;
+  }
+  return online;
+}
 
 void wifi_get(WifiShared *out) {
   os_cache_sync();

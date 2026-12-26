@@ -2,6 +2,12 @@
 
 ## Status
 
+**Core v168 keeps the connection up by itself (2026-12-26, by Cracky; built and
+PC-tested here, not yet confirmed on a console).** It renews the DHCP lease, comes
+back after the router drops it, keeps TCP data that arrives out of order, and gives
+slow chips and routers more time while joining. See *Staying connected, from core
+168*.
+
 **Wi-Fi works (2026-10-03, New 3DS).** AuroraOS joins open and WPA2-PSK
 networks from Settings > Wi-Fi, gets an address over DHCP, and the terminal's
 `ping` reaches names on the internet. On core v112 a WPA2/WPA3 home router
@@ -498,8 +504,9 @@ IP stack. Type 2 frames are WMI events, as before.
 the link: DHCP (DISCOVER, OFFER, REQUEST, ACK; broadcast flag set, client id,
 host name `AuroraOS`), ARP (asking for the router, learning its MAC from any
 ARP it sends, answering for our own address) and ICMP echo (pinging the router,
-answering pings). DHCP is tried four times, 4 s each; ARP three times; then
-four pings, 2 s each. The round trip includes the 10 ms polling interval and
+answering pings). DHCP is tried four times, 4 s each (six from core 168, every
+other one asking for a unicast answer, the REQUEST sent twice); ARP three times;
+then four pings, 2 s each (two from core 168 when neither is answered). The round trip includes the 10 ms polling interval and
 reading the reply a byte at a time, so it is an upper bound. At the end the
 core sends `WMI_DISCONNECT`, so the access point does not keep a station
 nobody serves, unless the boot asked to stay (next section).
@@ -550,7 +557,8 @@ says which form worked; on hardware the first one did.
 **A wrong password.** The access point cannot check message 2's MIC, so it
 sends message 1 again and gives up after a few tries (reason 15, 4-way
 handshake timeout). Two message 1s, or that reason, with no message 3 in 8 s,
-stop the join with `WIFI_CONN_BADPASS`; Settings says "Wrong password?".
+stop the join with `WIFI_CONN_BADPASS`; Settings says "Wrong password?". From core
+168 that has to happen on two tries, since a weak signal can look the same.
 
 **The SNonce** comes from a seed the ARM9 hashes from its timer around the
 PBKDF2 work, mixed with the core's timer when the handshake starts: unique per
@@ -561,8 +569,9 @@ join, though not from a hardware random source.
 With `WIFI_OPT_STAY` (`0x100`) a join that got an address and the router's
 MAC does not leave at the end: the core keeps the link as a session
 (`WifiShared.session` = 1) and returns, free for audio and the GPU again. The
-firmware keeps the association by itself; nothing reads the chip until the
-next command, so frames queue up in it meanwhile. A new boot of any kind ends
+firmware keeps the association by itself. Until core 168 nothing read the chip
+before the next command, so frames queued up in it meanwhile; now the core looks
+once a second. A new boot of any kind ends
 the session (the chip is reset), and so does anything that means only a reset
 can bring the network back (see *When a session stops working*).
 
@@ -575,7 +584,7 @@ if it cannot, the session ends and the answer is `WIFI_NETS_NOLINK`.
 | Op | Does |
 |----|------|
 | `STATUS` | only that: whether the session is still good |
-| `DNS` | an A query for `name`: since core 160 to the server that last answered, then the one DHCP gave (the router if none), then 1.1.1.1 and 8.8.8.8, one try each (two for the last good one), at most 2 s a try; a server that answers with a failure (SERVFAIL, REFUSED) is passed over. `ip`, or `NONAME` (NXDOMAIN), `DNSFAIL`, `BADNAME`, `TIMEOUT` (before core 160: the DHCP server alone, up to three tries) |
+| `DNS` | an A query for `name`: since core 160 to the server that last answered, then the one DHCP gave (the router if none), then 1.1.1.1 and 8.8.8.8, one try each (two for the last good one and, from core 168, for the network's own), at most 2 s a try; a server that answers with a failure (SERVFAIL, REFUSED) is passed over. `ip`, or `NONAME` (NXDOMAIN), `DNSFAIL`, `BADNAME`, `TIMEOUT` (before core 160: the DHCP server alone, up to three tries) |
 | `PING` | one echo to `ip` with `seq`: 56 data bytes as Linux sends; `rtt_us`, `ttl`, `bytes`, `from`, or `ICMPERR` with the type and code of an unreachable or time-exceeded that quotes our echo |
 | `LEAVE` | `WMI_DISCONNECT`, and the session ends |
 | `HTTP` | one HTTP exchange over TCP with `ip`:`port` (core 114): the request at `WIFI_HTTP_REQ` (`0x233B9000`, 2 KB) goes out, the reply comes back at `WIFI_HTTP_RESP` (`0x23200000`, 960 KB from core 127, 1020 KB in cores 115-126, 8 KB at `0x233B9800` before core 115) until the server closes or its `Content-Length` is in; `resp_len`, `stage`, `resent`, or `REFUSED` (RST), `TOOBIG`, `TIMEOUT` |
@@ -629,7 +638,8 @@ the counter, and invalidates before it reads.
   acknowledged; `tx_tail` follows the acknowledgements. Nothing acknowledged
   for the retransmission timeout (1 s, doubling to 4 s) sends everything
   again from the first unacknowledged byte.
-- **Receiving**: in-order data goes into `rx`. `NetState`'s receive buffer is
+- **Receiving**: in-order data goes into `rx` (from core 168, data that arrived
+  early too, in its place, counted once the gap before it is filled). `NetState`'s receive buffer is
   a ring now, with `tcp_rx_done` the ARM9's `rx_tail`; the one-shot `HTTP`
   op leaves that 0 and reads its buffer as before. The window announced is
   the ring's free room, at most 8 KB; once the ARM9 has freed a segment's
@@ -658,7 +668,7 @@ mid-way; a server RST; an ARM9 abort; the `alive` watchdog; a server that
 never answers), every byte checked. A clean link with a 40 ms round trip
 moves about 180 KB/s, what the 8 KB window allows. Reordered segments are
 dropped and sent again (in-order data only, as before), which slows a link
-that reorders a lot.
+that reorders a lot; from core 168 they are kept.
 
 ### A connection in the background
 
@@ -806,8 +816,8 @@ look-up fails. Not yet confirmed on that console.
 
 ### When a session stops working
 
-Nothing reads the chip between commands, and much of what can go wrong with
-it shows only in what it stops doing. Until core 123 a session that could no
+Until core 168 nothing read the chip between commands, and much of what can go
+wrong with it shows only in what it stops doing. Until core 123 a session that could no
 longer work kept `WifiShared.session` at 1, so the OS went on using it and
 never joined again: every request failed until Settings > Wi-Fi or a reboot
 reset the chip. The maintainer saw that on hardware (2026-11-01): after some
@@ -823,6 +833,7 @@ Since core 123 the core ends the session itself, and says why:
 | `WIFI_END_CREDITS` | no send credit at the start of an operation, and none after 2 s of reading. A credit report comes in the trailer of a frame, so a frame dropped because it read wrong takes its credits with it, and nothing else gives them back |
 | `WIFI_END_SEND` | 8 frame writes in a row failed |
 | `WIFI_END_RECV` | 8 frames in a row could not be read as their lookahead announced |
+| `WIFI_END_LEASE` | from core 168: the DHCP lease ran out unrenewed, or the server refused to renew it |
 | `WIFI_END_LEFT` | `WIFI_NETOP_LEAVE` |
 
 `http_online()` (account, aShop) and the terminal's `net_join()` (`ping`,
@@ -863,6 +874,52 @@ above (with a server holding the last connection, 2 connections of 6 worked,
 and all 20 connections used one port); the new one passes all of them. Which
 of these the console hit is not known: `systemctl status wifi` says, from now
 on, when one happens.
+
+### Staying connected, from core 168
+
+By Cracky (2026-12-26), written on core 166. Checked here on a PC only: the host
+tests, and a new one in `test_net11.c` that sends a reply over a link losing up to
+30% of its segments and repeating, overlapping and reordering the rest.
+
+**Between commands** (`wifi11_idle()`, from the core's main loop). Once a second,
+for about 3 ms, the core reads what the chip has queued and answers it (ARP, a group
+rekey). It does this only on the fast clock with CMD53 reads working, right after a
+command or after 50 ms without one, and never while other cores run jobs. Three bad
+passes in a row stop it until the next network operation.
+
+**The lease.** Half way through it the core sends a renewing REQUEST, and again every
+30 s until it is answered. A lease that runs out, or a NAK, ends the session with
+`WIFI_END_LEASE`, and the next request joins again.
+
+**The router dropping us.** After `WIFI_END_LINK` the core keeps the address and the
+PMK, and the next `STATUS`, `DNS`, `PING` or `HTTP` first associates again with the same
+access point (`wifi_relink()`: 4 s to associate, 4 s for the keys, then ARP). If that
+fails, the ARM9 joins from the start as before.
+
+**TCP** (`Net11.c`). Up to four runs of data ahead of a gap are kept
+(`NET_TCP_AHEAD`), a FIN among them. Three duplicate ACKs resend the first
+unacknowledged segment at once, and a window that stays shut is probed after 1, 2
+and then every 4 s.
+
+**Coming up and joining.**
+
+- The waits around reset and the firmware start now last a set number of
+  milliseconds as well as their old loop counts, which passed faster at 804 MHz.
+- The chip gets up to 100 polls to say it is ready instead of 4, and a start that does
+  not reach `WMI_READY` is redone once from a cold start if 75 s have not passed.
+- A chip that refuses channels 12 and 13, or hears nothing at all with them, is asked
+  again for 1-11 (`WifiShared.scan_chans`, `chan_why`).
+- A scan may take 30 s, a second look for a network asks for it by name, and a full
+  list keeps the strongest 16.
+- DHCP and ARP frames the chip has no credit for are tried again instead of lost.
+- A key already installed is not installed again when message 3 is repeated, since
+  that would start its packet numbers over.
+- The bus climbs a step back up after 256 good frames, then 512, and so on.
+
+**On the ARM9**, a command waits for the last one to be acknowledged (`post()`, 3 s at
+most) and counts as done only then. The status bar's icon follows the core's own word.
+The account and aShop, downloads, and C SDK sockets join again and try once more when
+the link was gone as they started.
 
 ### The bus in network operations
 
@@ -906,7 +963,8 @@ were given up.
 The TCP window stays at 8 KB (`NET_TCP_WND`) whatever the buffer holds:
 about what the chip was seen to keep while frames took 0.3 s each. A larger
 window is the next thing to try once the faster reads are proven, since a
-segment the chip drops costs everything sent behind it (in-order data only).
+segment the chip drops used to cost everything sent behind it (in-order data only,
+until core 168).
 
 On the ARM9, `src/os/WiFi9.c` posts the command and waits for it with the
 screens drawn directly (`wifi_net()`), and `wifi_net_join()` in `os_main.c`

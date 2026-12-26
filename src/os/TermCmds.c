@@ -15,6 +15,7 @@
 #include "timer.h"
 #include "touch.h"
 #include "ui.h"
+#include "uisound.h"
 #include "update.h"
 #include "wifi.h"
 #include <string.h>
@@ -1294,6 +1295,8 @@ static const char *wifi_end_text(u32 why) {
       return "frames kept failing to go out";
     case WIFI_END_RECV:
       return "frames kept reading wrong";
+    case WIFI_END_LEASE:
+      return "the network address ran out";
     default:
       return "not known";
   }
@@ -1479,11 +1482,62 @@ static void unit_missing(const char *s) {
   m_end();
 }
 
+static void wifi_status_chip(const WifiShared *w) {
+  static char line[160], why[96];
+  char *p;
+  if (!w->bmi_ver && !w->fail_cmd)
+    return;
+  p = t_cpy(line, "ROM ");
+  p = t_hex(p, w->bmi_ver);
+  p = t_cpy(p, ", firmware ");
+  p = t_hex(p, w->fw_version);
+  p = t_cpy(p, ", region ");
+  p = t_hex(p, w->regdomain);
+  t_out("    Board: ", TC_DIM);
+  t_wrap(line, 11, TC_TEXT);
+  p = t_cpy(line, "ready after ");
+  p = t_num(p, w->ocr_polls);
+  p = t_cpy(p, w->ocr_polls == 1u ? " poll, " : " polls, ");
+  p = t_num(p, w->boot_tries);
+  p = t_cpy(p, w->boot_tries == 1u ? " try" : " tries");
+  if (w->wmi_event != 0x1001u) {
+    p = t_cpy(p, ", stopped at step ");
+    p = t_num(p, w->boot_step);
+    p = t_cpy(p, ".");
+    p = t_num(p, w->htc_stage);
+    if (w->fail_cmd) {
+      p = t_cpy(p, ", failed ");
+      p = t_hex(p, w->fail_cmd);
+      p = t_cpy(p, " ");
+      t_hex(p, w->fail_stat);
+    }
+  }
+  t_out("    Start: ", TC_DIM);
+  t_wrap(line, 11, TC_TEXT);
+  if (w->scan_chans) {
+    p = t_cpy(line, w->scan_chans == 13u ? "channels 1-13" : "channels 1-11");
+    p = t_cpy(p, w->chan_why == WIFI_CHAN_REFUSED ? " (the chip refused 12 and 13)"
+                 : w->chan_why == WIFI_CHAN_SILENT ? " (nothing heard on 1-13)"
+                                                   : "");
+    p = t_cpy(p, ", ");
+    p = t_num(p, w->bss_count);
+    t_cpy(p, w->bss_count == 1u ? " network seen" : " networks seen");
+    t_out("     Scan: ", TC_DIM);
+    t_wrap(line, 11, TC_TEXT);
+  }
+  if (!w->session && w->conn_stage && !w->session_ends) {
+    wifi_join_why(w, "the network", why, sizeof(why));
+    t_out("     Join: ", TC_DIM);
+    t_wrap(why, 11, TC_TEXT);
+  }
+}
+
 static void wifi_status_more(void) {
   static WifiShared w;
   static char line[96];
   char *p;
   wifi_get(&w);
+  wifi_status_chip(&w);
   if (w.session == 1u) {
     p = t_cpy(line, "Sending credits ");
     p = t_num(p, w.htc_credit);
@@ -1518,6 +1572,7 @@ static void cores_test(void) {
   b = smp_block();
   runs = b->test_runs;
   t_line("Testing the other cores...", TC_DIM);
+  ui_sound_loading_lost(); /* the test uses its memory */
   if (!audio_smp(SMP_OP_TEST, 0)) {
     t_line("This core cannot start them.", TC_ERR);
     return;
